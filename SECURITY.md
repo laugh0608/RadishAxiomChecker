@@ -6,7 +6,7 @@ RadishAxiom Independent Checker 尚未发布稳定版本，也不承诺固定响
 
 请不要为未修复漏洞创建公开 Issue，也不要附带真实凭据、个人数据或生产输入。
 
-远程仓库建立并启用对应能力后，优先使用 GitHub Security 页面中的 Private vulnerability reporting。若该入口不可用，可发送邮件至 `laugh0608@foxmail.com`，主题包含 `[RadishAxiom Checker Security]`。
+远程仓库建立并启用对应能力后，优先使用 GitHub Security 页面中的 Private vulnerability reporting。若该入口不可用，可发送邮件至 `luobo@radishx.com`，主题包含 `[RadishAxiom Checker Security]`。
 
 报告应尽量包含受影响提交、最小复现、预期保证、实际行为、可信基或隔离影响、已知利用条件和建议缓解。公开时间应由报告者与维护者协调。
 
