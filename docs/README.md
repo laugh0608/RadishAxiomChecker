@@ -11,6 +11,8 @@
 | 分支、CI、发布和外部操作边界 | [仓库治理](repository-governance.md) |
 | 精确源码输入集合与摘要重放 | [checker.source](checker-source-v0.1.md) |
 
+整体规划与能力归属见[能力专题地图](topics.md)；本页保留原切片导航，实际状态只维护在 current。
+
 ## 代码职责
 
 | 包 | 职责 |

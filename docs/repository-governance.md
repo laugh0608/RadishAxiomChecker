@@ -72,3 +72,13 @@ CI 使用以下精确固定的官方 GitHub Actions：
 - required context 没有在真实 CI 中成功产生前不创建 Ruleset。
 - 不自动发布、创建 tag / Release、上传 binary、登记 payload、安装工具链或运行产品 checker。
 - 不让 GitHub commit、workflow 成功或 repository visibility 冒充 `checker.source`、binary identity、acceptance 或 runtime companion。
+
+## 规划与进度来源
+
+[开发计划](development-plan.md)维护整体目标与验收标准，[能力专题地图](topics.md)登记大专题、子专题的主要归属及协同关系。版本化检查切片保留原设计、锁定范围与证据；不因目录归组修改字节绑定规范或历史结论。
+
+实际能力、任务状态、阻塞与近期顺位仅在 [current](status/current.md)维护；地图只引用来源，切片结果记录注明当时身份与范围。每项工作区分方案状态、执行状态和验证 / 交付事实；局部通过、有限场景通过、独立证明、精确 payload 发布分别报告。任务切片不无限递归为更多专题。
+
+活跃子专题复用稳定章节，明确输入、范围、失败边界、任务、通过标准和证据；远期事项仅登记边界与进入条件。完成声明要能追到实际版本与结果，未验证项继续可见。历史记录放入 `docs/status/` 下带日期的记录；不共享主仓可变任务源或复制其生产实现。
+
+文档整理后检查链接、锚点、原编号、原规范与近期顺位保留情况；执行既有仓库门禁并按原脚本更新、重放唯一源码 sidecar。所有文档继续进入 `checker.source`；不通过排除文档避开身份变化，也不自动重建、发布或激活 payload。
