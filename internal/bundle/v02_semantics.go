@@ -74,7 +74,8 @@ func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) []V02Semant
 		obligationCheck.Obligations = append(obligationCheck.Obligations, pin)
 	}
 	checks := []V02SemanticCheck{subjectCheck, obligationCheck}
-	return append(checks, in.checkAXReplayHistory(doc, inv, batch, targets, ledger)...)
+	checks = append(checks, in.checkAXReplayHistory(doc, inv, batch, targets, ledger)...)
+	return append(checks, in.checkAXModels(doc, inv, batch, ledger)...)
 }
 
 func (in V02Inspection) checkAXObligations(doc axiomir.Document, inv evidenceInventory, setID protocol.Digest, semantics map[string]string, limits strictjson.Limits) (map[string]axiomir.ObligationDefinition, error) {
@@ -193,14 +194,18 @@ func matchesV02(raw []byte, value any) bool {
 // Fixed ASCII member names are used for constructed values. The strict encoder
 // handles Text values (including Unicode escapes inserted by encoding/json).
 func encodeV02(value any) []byte {
+	canonical, _ := encodeV02WithLimits(value, requestEnvelopeLimits)
+	return canonical
+}
+
+func encodeV02WithLimits(value any, limits strictjson.Limits) ([]byte, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	tree, err := strictjson.ParseDocument(data, requestEnvelopeLimits)
+	tree, err := strictjson.ParseDocument(data, limits)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	canonical, _ := strictjson.CanonicalBytes(tree)
-	return canonical
+	return strictjson.CanonicalBytes(tree)
 }
