@@ -74,6 +74,7 @@ func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) []V02Semant
 		obligationCheck.Obligations = append(obligationCheck.Obligations, pin)
 	}
 	checks := []V02SemanticCheck{subjectCheck, obligationCheck}
+	checks = append(checks, in.checkAXCoreSupport(doc, inv, targets, raw, ledger)...)
 	checks = append(checks, in.checkAXReplayHistory(doc, inv, batch, targets, ledger)...)
 	return append(checks, in.checkAXModels(doc, inv, batch, ledger)...)
 }
