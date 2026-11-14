@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"regexp"
+
 	"radishaxiom.dev/independent-checker-go/internal/rejection"
 	"radishaxiom.dev/independent-checker-go/internal/strictjson"
 )
@@ -12,7 +14,17 @@ var artifactRoles = map[string]struct{}{
 	"subject":           {},
 }
 
+var formatV02 = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)
+
 func ParseManifest(data []byte, limits strictjson.Limits) (Manifest, error) {
+	return parseManifest(data, limits, "0.1")
+}
+
+func ParseManifestV02(data []byte, limits strictjson.Limits) (Manifest, error) {
+	return parseManifest(data, limits, "0.2")
+}
+
+func parseManifest(data []byte, limits strictjson.Limits, expectedVersion string) (Manifest, error) {
 	value, err := strictjson.ParseCanonical(data, limits)
 	if err != nil {
 		return Manifest{}, err
@@ -25,7 +37,7 @@ func ParseManifest(data []byte, limits strictjson.Limits) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	if version != "0.1" {
+	if version != expectedVersion {
 		return Manifest{}, rejection.New(rejection.UnsupportedVersion, "unsupported bundle manifest version")
 	}
 	items, err := array(root["artifacts"])
@@ -39,7 +51,7 @@ func ParseManifest(data []byte, limits strictjson.Limits) (Manifest, error) {
 	evidenceCount := 0
 	var previous Digest
 	for i, item := range items {
-		artifact, err := parseArtifact(item)
+		artifact, err := parseArtifact(item, expectedVersion == "0.2")
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -64,7 +76,7 @@ func ParseManifest(data []byte, limits strictjson.Limits) (Manifest, error) {
 	return Manifest{Artifacts: artifacts, Version: version}, nil
 }
 
-func parseArtifact(value strictjson.Value) (Artifact, error) {
+func parseArtifact(value strictjson.Value, v02 bool) (Artifact, error) {
 	fields, err := object(value, []string{
 		"byte_length", "content_digest", "format", "format_version", "roles",
 	})
@@ -87,7 +99,7 @@ func parseArtifact(value strictjson.Value) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, err
 	}
-	if !validFormat(format) {
+	if (!v02 && !validFormat(format)) || (v02 && !formatV02.MatchString(format)) {
 		return Artifact{}, rejection.New(rejection.InvalidJSON, "artifact format is not canonical")
 	}
 	formatVersion, err := text(fields["format_version"])
@@ -108,7 +120,7 @@ func parseArtifact(value strictjson.Value) (Artifact, error) {
 		return Artifact{}, rejection.New(rejection.NoncanonicalOrder, "artifact roles are not sorted and unique")
 	}
 	for _, role := range roles {
-		if _, ok := artifactRoles[role]; !ok {
+		if _, ok := artifactRoles[role]; !ok && !(v02 && (role == "backend-contract" || role == "source-batch")) {
 			return Artifact{}, rejection.New(rejection.UnknownTag, "unknown artifact role")
 		}
 	}

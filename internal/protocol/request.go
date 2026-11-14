@@ -7,8 +7,6 @@ import (
 	"radishaxiom.dev/independent-checker-go/internal/strictjson"
 )
 
-const requestDigestDomain = "axiom-independent-check-v0.1:request"
-
 var trustCategories = map[string]struct{}{
 	"cryptographic-primitive":    {},
 	"decoder-normalizer":         {},
@@ -34,14 +32,26 @@ var requiredLimits = []struct {
 }
 
 func ParseRequest(data []byte, limits strictjson.Limits) (Request, error) {
+	return parseRequest(data, limits, "0.1")
+}
+
+func ParseRequestV02(data []byte, limits strictjson.Limits) (Request, error) {
+	return parseRequest(data, limits, "0.2")
+}
+
+func parseRequest(data []byte, limits strictjson.Limits, expectedVersion string) (Request, error) {
 	value, err := strictjson.ParseCanonical(data, limits)
 	if err != nil {
 		return Request{}, err
 	}
-	root, err := object(value, []string{
+	required := []string{
 		"assurance_policy", "bundle_manifest", "checker_profile",
 		"evidence", "limits", "request_version",
-	})
+	}
+	if expectedVersion == "0.2" {
+		required = append(required, "source_binding")
+	}
+	root, err := object(value, required)
 	if err != nil {
 		return Request{}, err
 	}
@@ -50,7 +60,7 @@ func ParseRequest(data []byte, limits strictjson.Limits) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	if version != "0.1" {
+	if version != expectedVersion {
 		return Request{}, rejection.New(rejection.UnsupportedVersion, "unsupported request version")
 	}
 	policy, err := parseAssurancePolicy(root["assurance_policy"])
@@ -65,7 +75,7 @@ func ParseRequest(data []byte, limits strictjson.Limits) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	profile, err := parseCheckerProfile(root["checker_profile"])
+	profile, err := parseCheckerProfile(root["checker_profile"], expectedVersion)
 	if err != nil {
 		return Request{}, err
 	}
@@ -81,20 +91,28 @@ func ParseRequest(data []byte, limits strictjson.Limits) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
+	var source SourceBinding
+	if expectedVersion == "0.2" {
+		source, err = parseSourceBinding(root["source_binding"])
+		if err != nil {
+			return Request{}, err
+		}
+	}
 	return Request{
+		Source:          source,
 		AssurancePolicy: policy,
 		BundleManifest:  manifestDigest,
 		CheckerProfile:  profile,
-		DomainDigest:    requestDomainDigest(data),
+		DomainDigest:    DomainDigest("axiom-independent-check-v"+expectedVersion+":request", data),
 		Evidence:        evidenceDigest,
 		Limits:          requestLimits,
 		Version:         version,
 	}, nil
 }
 
-func requestDomainDigest(data []byte) Digest {
+func DomainDigest(domain string, data []byte) Digest {
 	hash := sha256.New()
-	_, _ = hash.Write([]byte(requestDigestDomain))
+	_, _ = hash.Write([]byte(domain))
 	_, _ = hash.Write([]byte{0})
 	_, _ = hash.Write(data)
 	var digest Digest
@@ -129,7 +147,7 @@ func parseAssurancePolicy(value strictjson.Value) (AssurancePolicy, error) {
 	return AssurancePolicy{AllowedTrustCategories: categories, ProofSupport: proofSupport}, nil
 }
 
-func parseCheckerProfile(value strictjson.Value) (CheckerProfile, error) {
+func parseCheckerProfile(value strictjson.Value, expectedVersion string) (CheckerProfile, error) {
 	fields, err := object(value, []string{"name", "version"})
 	if err != nil {
 		return CheckerProfile{}, err
@@ -145,7 +163,7 @@ func parseCheckerProfile(value strictjson.Value) (CheckerProfile, error) {
 	if name != "keyed-finite-table-independent-check" {
 		return CheckerProfile{}, rejection.New(rejection.UnknownTag, "unknown checker profile")
 	}
-	if version != "0.1" {
+	if version != expectedVersion {
 		return CheckerProfile{}, rejection.New(rejection.UnsupportedVersion, "unsupported checker profile version")
 	}
 	return CheckerProfile{Name: name, Version: version}, nil
@@ -183,4 +201,36 @@ func parseLimits(value strictjson.Value) ([]Limit, error) {
 		result = append(result, Limit{Name: name, Unit: unit, Value: number})
 	}
 	return result, nil
+}
+
+func parseSourceBinding(value strictjson.Value) (SourceBinding, error) {
+	fields, err := object(value, []string{"kind", "scope"})
+	if err == nil {
+		if kind, _ := text(fields["kind"]); kind == "no-backend" {
+			if scope, _ := text(fields["scope"]); scope == "simulation" {
+				return SourceBinding{}, nil
+			}
+			return SourceBinding{}, rejection.New(rejection.UnknownTag, "unsupported source scope")
+		}
+	}
+	fields, err = object(value, []string{"kind", "scope", "batch", "backend_contract"})
+	if err != nil {
+		return SourceBinding{}, err
+	}
+	kind, _ := text(fields["kind"])
+	scope, _ := text(fields["scope"])
+	if kind != "backend-batch" || scope != "simulation" {
+		return SourceBinding{}, rejection.New(rejection.UnknownTag, "unsupported source binding")
+	}
+	batchText, _ := text(fields["batch"])
+	contractText, _ := text(fields["backend_contract"])
+	batch, err := ParseDigest(batchText)
+	if err != nil {
+		return SourceBinding{}, err
+	}
+	contract, err := ParseDigest(contractText)
+	if err != nil {
+		return SourceBinding{}, err
+	}
+	return SourceBinding{Backend: true, Batch: batch, Contract: contract}, nil
 }

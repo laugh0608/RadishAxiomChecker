@@ -309,6 +309,10 @@ func validTCBCategory(category string) bool {
 }
 
 func encodeCompanionDocument(document CompanionDocument) ([]byte, error) {
+	return encodeCompanion(document, false, nil)
+}
+
+func encodeCompanion(document CompanionDocument, candidate bool, expectedEvidence *protocol.Digest) ([]byte, error) {
 	var output strings.Builder
 	output.WriteString(`{"checker":{"artifact":`)
 	writeCompanionString(&output, document.Checker.Artifact.String())
@@ -332,7 +336,13 @@ func encodeCompanionDocument(document CompanionDocument) ([]byte, error) {
 		output.WriteByte('}')
 	}
 	output.WriteString(`],"evidence":`)
-	writeDocumentIdentity(&output, document.Evidence)
+	if expectedEvidence == nil {
+		writeDocumentIdentity(&output, document.Evidence)
+	} else {
+		output.WriteString(`{"document_digest":{"kind":"unavailable"},"expected_content_digest":`)
+		writeCompanionString(&output, expectedEvidence.String())
+		output.WriteByte('}')
+	}
 	output.WriteString(`,"missing_artifacts":`)
 	writeDigestArray(&output, document.MissingArtifacts)
 	output.WriteString(`,"remaining_trust":`)
@@ -345,7 +355,11 @@ func encodeCompanionDocument(document CompanionDocument) ([]byte, error) {
 		output.WriteString(`,"refs":`)
 		writeDigestArray(&output, document.Outcome.Refs)
 	}
-	output.WriteString(`},"result_version":"0.1","tcb":[`)
+	if candidate {
+		output.WriteString(`},"result_version":"0.2","scope":"simulation","tcb":[`)
+	} else {
+		output.WriteString(`},"result_version":"0.1","tcb":[`)
+	}
 	for index, component := range document.TCB {
 		if index > 0 {
 			output.WriteByte(',')
