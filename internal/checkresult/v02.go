@@ -15,8 +15,8 @@ import (
 
 const reviewContractV02 = "sha256:b060d887493f3d7999ad0aeb0464e669b0bd57ef445106bafe5d2b0dc1bd9317"
 
-// InvokeV02 reviews the simulation exchange. All well-bound packages remain
-// incomplete until their v0.2 proof, obligation and replay semantics are checked.
+// InvokeV02 reviews the simulation exchange and the supported AX-B01 checks.
+// Unsupported proof and replay semantics keep the overall result incomplete.
 func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runtime RuntimeIdentity) ([]byte, error) {
 	if err := ValidateRuntimeIdentity(boundary, runtime); err != nil {
 		return nil, err
@@ -41,14 +41,23 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 		MissingArtifacts: in.Missing,
 		TCB:              tcb,
 	}
-	add := func(kind CheckKind, outcome CheckOutcome, code string, pins ...protocol.Digest) {
-		sort.Slice(pins, func(i, j int) bool { return pins[i].String() < pins[j].String() })
-		def := CheckDefinition{Kind: kind, Outcome: outcome, Codes: []string{code}}
-		for _, pin := range slices.Compact(pins) {
-			def.Refs = append(def.Refs, Ref{Kind: RefArtifact, ID: pin})
-		}
+	addCheck := func(def CheckDefinition) {
+		sort.Slice(def.Refs, func(i, j int) bool {
+			if def.Refs[i].Kind != def.Refs[j].Kind {
+				return def.Refs[i].Kind < def.Refs[j].Kind
+			}
+			return def.Refs[i].ID.String() < def.Refs[j].ID.String()
+		})
+		def.Refs = slices.Compact(def.Refs)
 		id := protocol.DomainDigest("axiom-independent-check-v0.2:check", encodeDefinition(def))
 		doc.Checks = append(doc.Checks, Check{ID: id, Definition: def})
+	}
+	add := func(kind CheckKind, outcome CheckOutcome, code string, pins ...protocol.Digest) {
+		def := CheckDefinition{Kind: kind, Outcome: outcome, Codes: []string{code}}
+		for _, pin := range pins {
+			def.Refs = append(def.Refs, Ref{Kind: RefArtifact, ID: pin})
+		}
+		addCheck(def)
 	}
 	if len(in.Missing) != 0 {
 		add(CheckIdentity, CheckIncomplete, "artifact-missing", slices.Clone(in.Missing)...)
@@ -87,6 +96,18 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 					}
 				} else if len(in.Missing) == 0 && len(in.Findings) == 0 {
 					if in.Request.Source.Backend {
+						if ledger.Activate() == nil {
+							for _, finding := range in.VerifyAXTable(ledger) {
+								def := CheckDefinition{Kind: CheckKind(finding.Kind), Outcome: CheckOutcome(finding.Outcome), Codes: []string{finding.Code}}
+								for _, pin := range finding.Artifacts {
+									def.Refs = append(def.Refs, Ref{Kind: RefArtifact, ID: pin})
+								}
+								for _, pin := range finding.Obligations {
+									def.Refs = append(def.Refs, Ref{Kind: RefObligation, ID: pin})
+								}
+								addCheck(def)
+							}
+						}
 						add(CheckIdentity, CheckPassed, "source-binding", in.Request.Source.Batch, in.Request.Source.Contract)
 					} else {
 						add(CheckIdentity, CheckPassed, "source-binding", in.Request.Evidence)
@@ -105,6 +126,7 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 		}
 	}
 	sort.Slice(doc.Checks, func(i, j int) bool { return doc.Checks[i].ID.String() < doc.Checks[j].ID.String() })
+	doc.Checks = slices.CompactFunc(doc.Checks, func(a, b Check) bool { return a.ID == b.ID })
 	doc.Outcome.Kind = ResultIncomplete
 	selected := CheckIncomplete
 	for _, check := range doc.Checks {

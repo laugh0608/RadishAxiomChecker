@@ -69,6 +69,10 @@ func (document Document) Execute(world ConcreteWorld, limits ExecutionLimits) (P
 		return ProgramExecution{}, rejection.New(rejection.ConcreteCheckMismatch, "IR execution requires a Pre-satisfying input world")
 	}
 
+	return document.executeValidated(world, limits)
+}
+
+func (document Document) executeValidated(world ConcreteWorld, limits ExecutionLimits) (ProgramExecution, error) {
 	inputTables := make(map[string]ConcreteTable, len(world.Tables))
 	for _, table := range world.Tables {
 		inputTables[table.Name] = cloneConcreteTable(table)

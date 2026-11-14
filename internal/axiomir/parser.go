@@ -1,6 +1,8 @@
 package axiomir
 
 import (
+	"strings"
+
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
 	"radishaxiom.dev/independent-checker-go/internal/rejection"
 	"radishaxiom.dev/independent-checker-go/internal/strictjson"
@@ -141,6 +143,14 @@ type parser struct {
 // document-domain identity, and retains the independently derived static
 // obligation model. It does not discharge obligations or inspect Evidence states.
 func ParseStructure(data []byte, limits strictjson.Limits) (Document, error) {
+	return parseStructure(data, limits, "0.1")
+}
+
+func ParseAXTableV02(data []byte, limits strictjson.Limits) (Document, error) {
+	return parseStructure(data, limits, "0.2")
+}
+
+func parseStructure(data []byte, limits strictjson.Limits, version string) (Document, error) {
 	value, err := strictjson.ParseCanonical(data, limits)
 	if err != nil {
 		return Document{}, err
@@ -155,13 +165,13 @@ func ParseStructure(data []byte, limits strictjson.Limits) (Document, error) {
 	if err := requireText(root["format"], "axiom-ir", rejection.UnknownTag, "unknown Axiom IR format"); err != nil {
 		return Document{}, err
 	}
-	if err := requireText(root["ir_version"], "0.1", rejection.UnsupportedVersion, "unsupported Axiom IR version"); err != nil {
+	if err := requireText(root["ir_version"], version, rejection.UnsupportedVersion, "unsupported Axiom IR version"); err != nil {
 		return Document{}, err
 	}
 	if err := requireText(root["digest_algorithm"], "sha-256", rejection.UnknownTag, "unsupported Axiom IR digest algorithm"); err != nil {
 		return Document{}, err
 	}
-	if err := parseSemantics(root["semantics"]); err != nil {
+	if err := parseSemanticsForVersion(root["semantics"], version); err != nil {
 		return Document{}, err
 	}
 	effects, err := array(root["effects"])
@@ -169,9 +179,20 @@ func ParseStructure(data []byte, limits strictjson.Limits) (Document, error) {
 		return Document{}, err
 	}
 	if len(effects) != 0 {
-		return Document{}, rejection.New(rejection.UnknownTag, "Axiom IR v0.1 effect set must be empty")
+		return Document{}, rejection.New(rejection.UnknownTag, "Axiom IR effect set must be empty")
 	}
 
+	if version == "0.2" {
+		if err := visitAXTableV02(value); err != nil {
+			return Document{}, err
+		}
+	}
+	domainFor := func(domain string) string {
+		if version == "0.2" {
+			return "axiom-ir-v0.2:" + strings.TrimPrefix(domain, "axiom-ir-v0.1:")
+		}
+		return domain
+	}
 	p := parser{
 		enums:         make(map[protocol.Digest]enumDefinition),
 		records:       make(map[protocol.Digest]recordDefinition),
@@ -183,19 +204,19 @@ func ParseStructure(data []byte, limits strictjson.Limits) (Document, error) {
 		inputPorts:    make(map[string]protocol.Digest),
 		outputNames:   make(map[string]protocol.Digest),
 	}
-	enumCount, err := p.parseEntries(root["enum_types"], domainEnumType, p.parseEnumDefinition)
+	enumCount, err := p.parseEntries(root["enum_types"], domainFor(domainEnumType), p.parseEnumDefinition)
 	if err != nil {
 		return Document{}, err
 	}
-	recordCount, err := p.parseEntries(root["record_types"], domainRecordType, p.parseRecordDefinition)
+	recordCount, err := p.parseEntries(root["record_types"], domainFor(domainRecordType), p.parseRecordDefinition)
 	if err != nil {
 		return Document{}, err
 	}
-	tableCount, err := p.parseEntries(root["table_types"], domainTableType, p.parseTableDefinition)
+	tableCount, err := p.parseEntries(root["table_types"], domainFor(domainTableType), p.parseTableDefinition)
 	if err != nil {
 		return Document{}, err
 	}
-	nodeCount, err := p.parseEntries(root["nodes"], domainNode, p.parseNodeDefinition)
+	nodeCount, err := p.parseEntries(root["nodes"], domainFor(domainNode), p.parseNodeDefinition)
 	if err != nil {
 		return Document{}, err
 	}
@@ -212,12 +233,15 @@ func ParseStructure(data []byte, limits strictjson.Limits) (Document, error) {
 	if err := p.validateNodeTableRelationships(); err != nil {
 		return Document{}, err
 	}
-	contractCount, err := p.parseEntries(root["contracts"], domainContract, p.parseContractDefinition)
+	contractCount, err := p.parseEntries(root["contracts"], domainFor(domainContract), p.parseContractDefinition)
 	if err != nil {
 		return Document{}, err
 	}
 
-	domain := domainDigest(domainDocument, data)
+	domain := domainDigest(domainFor(domainDocument), data)
+	if version == "0.2" && (len(p.inputPorts) == 0 || len(p.outputNames) == 0) {
+		return Document{}, rejection.New(rejection.InvalidJSON, "Axiom IR requires an input and output")
+	}
 	staticObligations, inputInterfaces, outputInterfaces, err := p.reconstructObligationModel(domain)
 	if err != nil {
 		return Document{}, err
@@ -265,7 +289,7 @@ func requireText(value strictjson.Value, expected string, code rejection.Code, d
 	return nil
 }
 
-func parseSemantics(value strictjson.Value) error {
+func parseSemanticsForVersion(value strictjson.Value, version string) error {
 	fields, err := object(value, "name", "sha256")
 	if err != nil {
 		return err
@@ -273,7 +297,11 @@ func parseSemantics(value strictjson.Value) error {
 	if err := requireText(fields["name"], "keyed-finite-table-semantics", rejection.UnknownTag, "unsupported semantics name"); err != nil {
 		return err
 	}
-	return requireText(fields["sha256"], semanticsSHA256, rejection.DigestMismatch, "unsupported semantics digest")
+	expected := semanticsSHA256
+	if version == "0.2" {
+		expected = SemanticsV02
+	}
+	return requireText(fields["sha256"], expected, rejection.DigestMismatch, "unsupported semantics digest")
 }
 
 func (p *parser) parseEntries(

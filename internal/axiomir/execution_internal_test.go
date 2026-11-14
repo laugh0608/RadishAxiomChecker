@@ -12,6 +12,34 @@ import (
 	"radishaxiom.dev/independent-checker-go/internal/strictjson"
 )
 
+// The shared scalar interpreter uses the same concrete rules in the versioned
+// path. This regression fails if coverage consults an unrelated guarantee.
+func TestAXCoverageUsesLocalFilterAndMapKeys(t *testing.T) {
+	document, world := internalExecutionFixture(t, "ax-b01-wrong-drop-zero")
+	found := map[string]int{}
+	for _, target := range document.StaticObligationDefinitions() {
+		switch target.Kind {
+		case "contract-guarantee", "row-coverage":
+		default:
+			continue
+		}
+		facts, err := document.ReplayAXTable(target, world, internalExecutionLimits())
+		if err != nil || !facts.InputWF || !facts.Pre {
+			t.Fatalf("%s could not be replayed: %+v, %v", target.Kind, facts, err)
+		}
+		if target.Kind == "contract-guarantee" && facts.Guaranteed {
+			t.Fatal("wrong-drop-zero should violate the guarantee")
+		}
+		if target.Kind == "row-coverage" && (!facts.Forward || !facts.Backward) {
+			t.Fatalf("coverage failed at %s: %+v", target.Subject.ID, facts)
+		}
+		found[target.Kind]++
+	}
+	if found["contract-guarantee"] != 1 || found["row-coverage"] != 2 {
+		t.Fatalf("unexpected replay targets: %v", found)
+	}
+}
+
 func TestExecuteUsesTopologyInsteadOfSerializedNodeOrder(t *testing.T) {
 	document, world := internalExecutionFixture(t, "ax-b01-correct")
 	for left, right := 0, len(document.nodeOrder)-1; left < right; left, right = left+1, right-1 {

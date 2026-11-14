@@ -15,6 +15,7 @@ import (
 )
 
 const evidenceDomain = "axiom-evidence-v0.2:"
+const hostTrustClaim = "The scoped runtime and capture report the execution faithfully."
 
 type evidenceEntryV02 struct {
 	ID         string          `json:"id"`
@@ -79,6 +80,8 @@ type evidenceInventory struct {
 	ordered    []string
 	trustIDs   []protocol.Digest
 	hostTrust  map[string]bool
+	trustRows  map[string]trustV02
+	tools      map[string]toolV02
 }
 
 // EvidenceIdentity establishes the observed raw digest and supported envelope
@@ -197,7 +200,7 @@ func (in V02Inspection) inventory() (evidenceInventory, error) {
 	if err != nil {
 		return evidenceInventory{}, err
 	}
-	inv := evidenceInventory{artifacts: map[string]protocol.Artifact{}, executions: map[string]executionV02{}, hostTrust: map[string]bool{}}
+	inv := evidenceInventory{artifacts: map[string]protocol.Artifact{}, executions: map[string]executionV02{}, hostTrust: map[string]bool{}, trustRows: map[string]trustV02{}}
 	if err := decodeStructure(ev.Subject, &inv.subject); err != nil {
 		return inv, err
 	}
@@ -258,6 +261,7 @@ func (in V02Inspection) inventory() (evidenceInventory, error) {
 	}
 
 	tools := map[string]toolV02{}
+	inv.tools = tools
 	for _, entry := range ev.Tools {
 		var tool toolV02
 		if err := decodeStructure(entry.Definition, &tool); err != nil {
@@ -325,7 +329,7 @@ func (in V02Inspection) inventory() (evidenceInventory, error) {
 			return inv, err
 		}
 		if trust.Category == "host-runtime" && trust.Scope.Kind == "execution" &&
-			trust.Claim == "The scoped runtime and capture report the execution faithfully." && len(trust.Mitigations) == 0 {
+			trust.Claim == hostTrustClaim && len(trust.Mitigations) == 0 {
 			inv.hostTrust[trust.Scope.Ref] = true
 		}
 		id, err := protocol.ParseDigest(row.ID)
@@ -333,6 +337,7 @@ func (in V02Inspection) inventory() (evidenceInventory, error) {
 			return inv, err
 		}
 		inv.trustIDs = append(inv.trustIDs, id)
+		inv.trustRows[row.ID] = trust
 	}
 	return inv, nil
 }
