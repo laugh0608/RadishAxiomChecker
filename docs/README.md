@@ -55,6 +55,8 @@
 - [Independent Checker payload 候选归档与留存边界 v0.1](checker-payload-retention-v0.1.md)：把 artifact、canonical provenance / acceptance 和 retention manifest 确定性封装为可逐字重建的 USTAR；GitHub Actions artifact 只作最长 90 天候选暂存，不能冒充 durable active runtime store。
 - [Independent Checker runtime distribution package v0.1](checker-payload-distribution-v0.1.md)：独立复核内层候选、精确 Go payload 和法律材料后，形成 distribution acceptance，并把候选、acceptance、manifest、checker `LICENSE` 与 Go `LICENSE` / `PATENTS` 确定性封装为闭合外层 USTAR。
 
+- [Independent Check v0.2 候选交换与语义验收](checker-exchange-v0.2-review.md)记录显式 simulation 入口、包外 pin 和合成 AX-B01 的验收范围。
+
 ## 跨仓规范与事实
 
 上游项目为 [RadishAxiom](https://github.com/laugh0608/RadishAxiom)。其 ADR、语义、IR / Evidence 和机器契约决定公共边界；本仓实现范围与下一步由当前状态导航。网页分支链接只用于阅读，规范 / fixture 的导入仍须绑定精确来源提交和摘要，不能作为可变运行时依赖。
