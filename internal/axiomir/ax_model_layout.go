@@ -119,6 +119,9 @@ func (d Document) AXModelScalar(field AXModelField, scalar string) (ConcreteValu
 	return result, nil
 }
 
+// AXModelDuplicateKey identifies a decoded SAT world with equal typed keys.
+const AXModelDuplicateKey rejection.Code = "ax-model-duplicate-key"
+
 // AXOrderModelRows checks declaration-level types and sorts by typed primary
 // keys. Pre and the target are checked separately by P4-B.
 func (d Document) AXOrderModelRows(table *ConcreteTable) error {
@@ -139,7 +142,7 @@ func (d Document) AXOrderModelRows(table *ConcreteTable) error {
 	slices.SortFunc(rows, func(a, b keyedRow) int { return compareConcreteKeys(a.key, b.key) })
 	for i, row := range rows {
 		if i > 0 && compareConcreteKeys(rows[i-1].key, row.key) == 0 {
-			return rejection.New(rejection.ConcreteCheckMismatch, "active model rows have a duplicate key")
+			return rejection.New(AXModelDuplicateKey, "active model rows have a duplicate key")
 		}
 		table.Rows[i] = row.row
 	}

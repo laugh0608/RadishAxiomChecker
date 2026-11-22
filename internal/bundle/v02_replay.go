@@ -20,7 +20,6 @@ const axQueryRules = "sha256:9a766e5b3e29b6cf5e2a6ac6f54b7d07e1c422e7be0cd5a4eab
 const axSolverRules = "sha256:f34d5a57434d9783ebff7aba0153c47c14c93a9317bb083409445be5dbf5cf9b"
 const axReplayRules = "sha256:238568bf79bdced0a15996ba51d05defcaf1ef943a14cb07b5f9fb6f3c76cff6"
 
-type axAttestation struct{ request, response string }
 type axViolation struct {
 	execution, observation string
 	world, witness         []byte
@@ -29,93 +28,6 @@ type axSolve struct {
 	request solverRequestV02
 	capture solveSourceV02
 	stdout  []byte
-}
-
-func (in V02Inspection) checkAXReplayHistory(doc axiomir.Document, inv evidenceInventory, batch batchV02,
-	targets map[string]axiomir.ObligationDefinition, ledger *resourcebudget.Ledger) []V02SemanticCheck {
-	var checks []V02SemanticCheck
-	unsat := map[string]axAttestation{}
-	replays := map[string]*axViolation{}
-	supported := func(run executionV02) bool {
-		if run.Result.Kind != "completed" {
-			return false
-		}
-		switch targets[run.Obligation].Kind {
-		case "numeric-range", "totality", "key-cardinality", "contract-guarantee", "row-coverage":
-			return true
-		}
-		return false
-	}
-	for _, entry := range batch.Executions {
-		if ledger.Checkpoint() != nil {
-			break
-		}
-		run := inv.executions[entry.Execution]
-		if !supported(run) {
-			continue
-		}
-		if run.Mode == solveMode {
-			solve, ok := in.axCompletedSolve(inv, run)
-			if ok && solve.capture.Terminal.Status == "unsat" && string(solve.stdout) == "unsat\n" &&
-				batch.ProofPolicy == "attestation-allowed" && axScopedUnsatTrust(inv, entry.Execution, run.Tool) {
-				unsat[run.Obligation] = axAttestation{entry.Request, output(run, "response")}
-			}
-			continue
-		}
-		check, violation := in.checkAXReplay(doc, inv, entry, run, targets[run.Obligation], ledger)
-		if check != nil {
-			checks = append(checks, *check)
-			if check.Outcome == "passed" {
-				replays[entry.Execution] = violation
-			}
-		}
-	}
-
-	for _, entry := range batch.Executions {
-		violation := replays[entry.Execution]
-		run := inv.executions[entry.Execution]
-		if attestation, exists := unsat[run.Obligation]; violation != nil && exists {
-			checks = append(checks, axTargetCheck("proof-support", "rejected", "proof-support-mismatch",
-				run.Obligation, attestation.request, entry.Request, attestation.response, violation.observation))
-		}
-	}
-
-	ev, err := readEvidenceV02(in.EvidenceRaw)
-	if err != nil {
-		return checks
-	}
-	for _, row := range ev.Obligations {
-		var status struct{ Kind, Execution string }
-		if json.Unmarshal(row.Result, &status) != nil || status.Kind != "failed" {
-			continue
-		}
-		violation, checked := replays[status.Execution]
-		run := inv.executions[status.Execution]
-		if checked && (violation == nil || row.ID != run.Obligation || !matchesAXFailure(row.Result, doc, inv, row.ID, *violation)) {
-			checks = append(checks, axTargetCheck("counterexample-replay", "rejected", "counterexample-invalid",
-				row.ID, output(run, "target-replay"), in.Request.Evidence.String()))
-		}
-	}
-
-	return checks
-}
-
-func axScopedUnsatTrust(inv evidenceInventory, execution, tool string) bool {
-	var backend, generator bool
-	for _, trust := range inv.trustRows {
-		if len(trust.Mitigations) != 0 {
-			continue
-		}
-		switch trust.Category {
-		case "proof-backend":
-			backend = backend || trust.Scope.Kind == "tool" && trust.Scope.Ref == tool &&
-				trust.Claim == "The scoped backend is sound for the bound unsat query."
-		case "production-generator":
-			generator = generator || trust.Scope.Kind == "execution" && trust.Scope.Ref == execution &&
-				trust.Claim == "Every valid violating world has a satisfying query assignment."
-		}
-	}
-	return inv.hostTrust[execution] && backend && generator
 }
 
 // The exchange layer has already authenticated the entire batch, request,
@@ -363,8 +275,10 @@ func matchesAXFailure(raw []byte, doc axiomir.Document, inv evidenceInventory, t
 }
 
 func axTargetCheck(kind, outcome, code, obligation string, artifacts ...string) V02SemanticCheck {
-	target, _ := protocol.ParseDigest(obligation)
-	check := V02SemanticCheck{Kind: kind, Outcome: outcome, Code: code, Obligations: []protocol.Digest{target}}
+	check := V02SemanticCheck{Kind: kind, Outcome: outcome, Code: code}
+	if target, err := protocol.ParseDigest(obligation); err == nil {
+		check.Obligations = append(check.Obligations, target)
+	}
 	for _, value := range artifacts {
 		pin, err := protocol.ParseDigest(value)
 		if err == nil {

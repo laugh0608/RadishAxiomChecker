@@ -82,8 +82,11 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 			doc.Evidence.DomainDigest = domain
 			doc.Evidence.DomainAvailable = true
 			if doc.Evidence.ContentDigest == in.Request.Evidence {
-				trust, interruptions, err := in.VerifySource()
-				doc.RemainingTrust = trust
+				review, err := in.VerifySource()
+				doc.RemainingTrust = review.Trust
+				for _, check := range review.PolicyChecks {
+					addCheck(v02SemanticDefinition(check))
+				}
 				if err != nil {
 					code, _ := rejection.CodeOf(err)
 					switch code {
@@ -95,27 +98,32 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 						add(CheckStrictParse, CheckRejected, v02ParseCode(err), in.Request.Evidence)
 					}
 				} else if len(in.Missing) == 0 && len(in.Findings) == 0 {
+					add(CheckStrictParse, CheckPassed, "verification-checked", in.Request.Evidence)
+					add(CheckIsolation, CheckPassed, "checker-identity")
+					unverified := review.Interruptions
 					if in.Request.Source.Backend {
+						complete := false
 						if ledger.Activate() == nil {
-							for _, finding := range in.VerifyAXTable(ledger) {
-								def := CheckDefinition{Kind: CheckKind(finding.Kind), Outcome: CheckOutcome(finding.Outcome), Codes: []string{finding.Code}}
-								for _, pin := range finding.Artifacts {
-									def.Refs = append(def.Refs, Ref{Kind: RefArtifact, ID: pin})
-								}
-								for _, pin := range finding.Obligations {
-									def.Refs = append(def.Refs, Ref{Kind: RefObligation, ID: pin})
-								}
-								addCheck(def)
+							findings, resolved := in.VerifyAXTable(ledger)
+							unverified = slices.DeleteFunc(unverified, func(pin protocol.Digest) bool {
+								return slices.Contains(resolved, pin)
+							})
+							for _, finding := range findings {
+								addCheck(v02SemanticDefinition(finding))
+								complete = complete || finding.Kind == string(CheckConclusion) && finding.Outcome == string(CheckPassed)
 							}
+						}
+						if !complete {
+							add(CheckProofSupport, CheckIncomplete, "proof-support-unsupported", in.Request.Evidence)
 						}
 						add(CheckIdentity, CheckPassed, "source-binding", in.Request.Source.Batch, in.Request.Source.Contract)
 					} else {
 						add(CheckIdentity, CheckPassed, "source-binding", in.Request.Evidence)
+						add(CheckProofSupport, CheckIncomplete, "proof-support-unsupported", in.Request.Evidence)
 					}
-					if len(interruptions) != 0 {
-						add(CheckStateSupport, CheckIncomplete, "interruption-cause-unverified", interruptions...)
+					if len(unverified) != 0 {
+						add(CheckStateSupport, CheckIncomplete, "interruption-cause-unverified", unverified...)
 					}
-					add(CheckProofSupport, CheckIncomplete, "proof-support-unsupported", in.Request.Evidence)
 				}
 			}
 		}
@@ -125,22 +133,25 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 			add(CheckStateSupport, CheckIncomplete, "source-unavailable")
 		}
 	}
+	present := make(map[CheckKind]bool)
+	for _, check := range doc.Checks {
+		present[check.Definition.Kind] = true
+	}
+	hasBlocking := slices.ContainsFunc(doc.Checks, func(check Check) bool {
+		return check.Definition.Outcome == CheckRejected || check.Definition.Outcome == CheckIncomplete
+	})
+	if !hasBlocking {
+		for _, kind := range requiredCheckKinds {
+			if !present[kind] {
+				add(CheckStateSupport, CheckIncomplete, "source-unavailable", in.Request.Evidence)
+				break
+			}
+		}
+	}
 	sort.Slice(doc.Checks, func(i, j int) bool { return doc.Checks[i].ID.String() < doc.Checks[j].ID.String() })
 	doc.Checks = slices.CompactFunc(doc.Checks, func(a, b Check) bool { return a.ID == b.ID })
-	doc.Outcome.Kind = ResultIncomplete
-	selected := CheckIncomplete
-	for _, check := range doc.Checks {
-		if check.Definition.Outcome == CheckRejected {
-			doc.Outcome.Kind = ResultRejected
-			selected = CheckRejected
-			break
-		}
-	}
-	for _, check := range doc.Checks {
-		if check.Definition.Outcome == selected {
-			doc.Outcome.Refs = append(doc.Outcome.Refs, check.ID)
-		}
-	}
+	doc.Outcome = aggregateV02Checks(doc.Checks, doc.RemainingTrust)
+
 	raw, err := encodeCompanion(doc, true, expected)
 	if err != nil {
 		return nil, err
@@ -149,6 +160,32 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 		return nil, err
 	}
 	return raw, nil
+}
+
+func v02SemanticDefinition(check bundle.V02SemanticCheck) CheckDefinition {
+	def := CheckDefinition{Kind: CheckKind(check.Kind), Outcome: CheckOutcome(check.Outcome), Codes: []string{check.Code}}
+	for _, refs := range []struct {
+		kind RefKind
+		ids  []protocol.Digest
+	}{{RefArtifact, check.Artifacts}, {RefObligation, check.Obligations}, {RefTrust, check.Trust}} {
+		for _, pin := range refs.ids {
+			def.Refs = append(def.Refs, Ref{Kind: refs.kind, ID: pin})
+		}
+	}
+	return def
+}
+
+func aggregateV02Checks(checks []Check, trust []protocol.Digest) Outcome {
+	if refs := checkIDs(checks, CheckRejected); len(refs) != 0 {
+		return Outcome{Kind: ResultRejected, Refs: refs}
+	}
+	if refs := checkIDs(checks, CheckIncomplete); len(refs) != 0 {
+		return Outcome{Kind: ResultIncomplete, Refs: refs}
+	}
+	if len(trust) != 0 {
+		return Outcome{Kind: ResultAcceptedWithTrust, Refs: checkIDs(checks, CheckTrusted)}
+	}
+	return Outcome{Kind: ResultAccepted}
 }
 
 func v02ParseCode(err error) string {

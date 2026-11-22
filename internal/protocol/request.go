@@ -120,6 +120,12 @@ func DomainDigest(domain string, data []byte) Digest {
 	return digest
 }
 
+// KnownTrustCategory reports whether the exchange registers the category.
+func KnownTrustCategory(category string) bool {
+	_, ok := trustCategories[category]
+	return ok
+}
+
 func parseAssurancePolicy(value strictjson.Value) (AssurancePolicy, error) {
 	fields, err := object(value, []string{"allowed_trust_categories", "proof_support"})
 	if err != nil {
@@ -133,7 +139,7 @@ func parseAssurancePolicy(value strictjson.Value) (AssurancePolicy, error) {
 		return AssurancePolicy{}, rejection.New(rejection.NoncanonicalOrder, "trust categories are not sorted and unique")
 	}
 	for _, category := range categories {
-		if _, ok := trustCategories[category]; !ok {
+		if !KnownTrustCategory(category) {
 			return AssurancePolicy{}, rejection.New(rejection.UnknownTag, "unknown trust category")
 		}
 	}

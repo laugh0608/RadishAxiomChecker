@@ -23,7 +23,7 @@ radishaxiom-independent-checker-go check-v0.2 \
 | `92960b7` | 公开标量 P4-A 独立重建符号、布局、world 与 Text 类。三个 AX-B01 包各九份模型逐字节匹配。模型、world、符号和布局错绑均拒绝。 |
 | `1d8a5d3` | 独立核对 S1 合法结构判定、重建 S2 空效果及 S3 两字段的值、控制和求值闭包。三候选共 12 份支持通过；确定错绑、完成材料超出生产限额均拒绝。 |
 
-最终十个原生交接包为 2 个 `rejected`、8 个 `incomplete`。两项拒绝为同目标冲突和缺历史运行信任。当前运行范围为 `simulation`。
+P4-B 验收基线的十个原生交接包为 2 个 `rejected`、8 个 `incomplete`。两项拒绝为同目标冲突和缺历史运行信任。当前运行范围为 `simulation`。
 
 ## 预算与复现
 
@@ -46,4 +46,20 @@ P4-A 将外部记录及独立重建 JSON 的解析工作记入同一请求账本
 
 14 个重封装包中，七个预期观察通过，七个错绑或前置条件负例拒绝。包内重新绑定请求、制品、执行、信任、Evidence、manifest 与批次；容量对照使用另行构造的合成 IR，原 AX-B01 输入容量为 100。容量变体沿用原合成查询载荷，验收范围是目标重放及交换绑定，SMT 公式与变体的语义等价性待验。WF 失败与 Pre 失败均阻止目标结论。对 WF 失败包的逐字段输入诊断仍未独立重建。
 
-数值越界包在调用方累计 4,238 步时完成该目标重放，少一步为该目标返回 `source-unavailable / incomplete`。证据包整体可因其他义务或证书材料不足保持 `incomplete`。真实后端、SMT 公式等价性、attestation 历史与消费策略、完整结论聚合、结构化中止及公共迁移待复核。
+数值越界包在调用方累计 4,238 步时完成该目标重放，少一步为该目标返回 `source-unavailable / incomplete`。证据包整体可因其他义务或证书材料不足保持 `incomplete`。当时尚待复核的历史、策略、聚合与结构化中止见下节。真实后端、SMT 公式等价性和公共迁移仍待验收。
+
+
+## Attestation、历史、结论与结构化中止（2026-11-22）
+
+主仓规范与输入基线为 `23e72e6`，Checker 从 `51d0a51` 接续。按固定指纹复跑合成原包，重封装对照重新固定 Evidence、manifest、request 及适用的 batch。生产原包的字节和测试 fixture 保留原样。
+
+| 顺位 | 已复核的实现与回执 |
+| --- | --- |
+| Attestation 历史 | 按固定批次数值 ordinal 核对同义务尝试，SAT 与随后的重放只形成一个终态。完成支持保留到后续中止，多个相容结果取最后一个。同目标 `unsat` 和独立有效反例冲突时拒绝。旧支持、跨目标引用、缺必要 assumptions、求解限额错绑和删历史的完整包均拒绝。全未决以最后终态决定原因，精确引用该原因下的全部终态。 |
+| 消费侧信任策略 | 九项合成 attestation 和四项独立结构支持齐备的原包为 `accepted-with-trust`，保留 19 条原始 trust。使用同一 Evidence 改为 `certificate-required`、禁用全部信任或逐类禁用时均为 `incomplete`，附对应策略原因。证明工具与生成执行 scope 错绑拒绝。 |
+| 结论聚合 | 对已重建的合法 IR 义务从五态重算 `violated`、`inconclusive` 或 `satisfied` 及全部决定性引用。变造结论、缺引用、未知原因错误、跨目标 attempt 均拒绝。独立 companion 按拒绝、未完成、带信任接受、接受的顺序聚合，保留并存的缺项与信任。 |
+| 结构化中止 | 合成记录确认九条重复键 `model-invalid`、一条 `model-world-limit` 和一条 `replay-world-limit`。用原始 SAT 重新构建 world 或读取已绑定、经模型复核的 world，再判断生产字节上限。合法 SAT 冒充非法模型、117 字节 world 声称耗尽 117 字节限额及阶段或限额错绑均拒绝。Checker 自身预算不足为 `source-unavailable`，无法核实的生产原因继续引用原件并报告 `interruption-cause-unverified`。 |
+
+Go `1.26.7` Darwin arm64 下核对 14 个固定原包与 32 个重封装或请求副本的回执、引用命名空间和身份。十个原生交接包为 7 个 `accepted-with-trust`、2 个 `rejected`、1 个 `incomplete`。给 `model-invalid` 预算副本 150,000 个集合项和 2,000,000 步后，九条原因均确认。相同调用方预算下，原容量三个 AX-B01 包共 27 次 P4-A 和 27 次 P4-B 回归通过。源码验收另跑全量 Go 测试、vet、格式、模块闭包及源码身份。
+
+接受边界仍为合成、有绑定来源的标量 AX-B01。一般 IR、无后端接受、一般证书、完整 SMT 公式等价性与未覆盖的中止因果待验收；例如 `component-error` 和非本批的计数维度。无剩余信任的 `accepted` 聚合分支由单测核对，当前锁定后端包均有显式运行信任。真实 solver、制品资格、完整 M1 和公共迁移继续按主仓门禁推进。

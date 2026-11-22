@@ -13,23 +13,23 @@ import (
 
 // V02SemanticCheck reports a scoped comparison, not an Evidence conclusion.
 type V02SemanticCheck struct {
-	Kind, Outcome, Code    string
-	Artifacts, Obligations []protocol.Digest
+	Kind, Outcome, Code           string
+	Artifacts, Obligations, Trust []protocol.Digest
 }
 
 // VerifyAXTable checks the supported IR, its exact P2 inventory, and supported
 // completed replays. The caller first verifies the complete exchange and source.
-func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) []V02SemanticCheck {
+func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) ([]V02SemanticCheck, []protocol.Digest) {
 	inv, err := in.inventory()
 	if err != nil || inv.subject.Kind != "axiom-ir" || !in.Request.Source.Backend {
-		return nil
+		return nil, nil
 	}
 	artifactID, _ := protocol.ParseDigest(inv.subject.IR)
 	subjectCheck := V02SemanticCheck{Kind: "subject", Outcome: "passed", Code: "verification-checked", Artifacts: []protocol.Digest{artifactID}}
 	raw, err := in.artifact(inv, inv.subject.IR, "axiom-ir", "0.2")
 	if err != nil {
 		subjectCheck.Outcome, subjectCheck.Code = "rejected", "subject-mismatch"
-		return []V02SemanticCheck{subjectCheck}
+		return []V02SemanticCheck{subjectCheck}, nil
 	}
 	limits := requestEnvelopeLimits
 	limits.Counter = ledger
@@ -43,20 +43,20 @@ func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) []V02Semant
 			rejection.DuplicateMember, rejection.JSONNumberOrNull, rejection.DigestMismatch,
 			rejection.MissingRequiredMember, rejection.UnknownMember:
 			subjectCheck.Outcome, subjectCheck.Code = "rejected", "invalid-ir"
-			return []V02SemanticCheck{subjectCheck}
+			return []V02SemanticCheck{subjectCheck}, nil
 		default:
-			return nil
+			return nil, nil
 		}
 	}
 	semantics := map[string]string{"name": "keyed-finite-table-semantics", "sha256": "sha256:" + axiomir.SemanticsV02}
 	if doc.DomainDigest.String() != inv.subject.Document || !matchesV02(inv.subject.Semantics, semantics) {
 		subjectCheck.Outcome, subjectCheck.Code = "rejected", "subject-mismatch"
-		return []V02SemanticCheck{subjectCheck}
+		return []V02SemanticCheck{subjectCheck}, nil
 	}
 
 	var batch batchV02
 	if decodeCanonical(in.Blobs[in.Request.Source.Batch], &batch) != nil {
-		return []V02SemanticCheck{subjectCheck}
+		return []V02SemanticCheck{subjectCheck}, nil
 	}
 	setID, _ := protocol.ParseDigest(batch.ObligationSet)
 	targets, err := in.checkAXObligations(doc, inv, setID, semantics, limits)
@@ -64,10 +64,10 @@ func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) []V02Semant
 		Artifacts: []protocol.Digest{artifactID, setID}}
 	if err != nil {
 		if code, _ := rejection.CodeOf(err); code == rejection.ResourceLimit {
-			return []V02SemanticCheck{subjectCheck}
+			return []V02SemanticCheck{subjectCheck}, nil
 		}
 		obligationCheck.Outcome, obligationCheck.Code = "rejected", "obligation-mismatch"
-		return []V02SemanticCheck{subjectCheck, obligationCheck}
+		return []V02SemanticCheck{subjectCheck, obligationCheck}, nil
 	}
 	for id := range targets {
 		pin, _ := protocol.ParseDigest(id)
@@ -76,7 +76,10 @@ func (in V02Inspection) VerifyAXTable(ledger *resourcebudget.Ledger) []V02Semant
 	checks := []V02SemanticCheck{subjectCheck, obligationCheck}
 	checks = append(checks, in.checkAXCoreSupport(doc, inv, targets, raw, ledger)...)
 	checks = append(checks, in.checkAXReplayHistory(doc, inv, batch, targets, ledger)...)
-	return append(checks, in.checkAXModels(doc, inv, batch, ledger)...)
+	checks = in.checkAXConclusion(inv, targets, checks, ledger)
+	interruptions, resolved := in.checkAXInterruptions(doc, inv, batch, ledger)
+	checks = append(checks, interruptions...)
+	return append(checks, in.checkAXModels(doc, inv, batch, ledger)...), resolved
 }
 
 func (in V02Inspection) checkAXObligations(doc axiomir.Document, inv evidenceInventory, setID protocol.Digest, semantics map[string]string, limits strictjson.Limits) (map[string]axiomir.ObligationDefinition, error) {

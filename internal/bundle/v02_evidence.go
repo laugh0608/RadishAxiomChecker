@@ -355,11 +355,17 @@ func executionMode(mode string) (role, kind string) {
 	}
 }
 
-func (in V02Inspection) VerifySource() ([]protocol.Digest, []protocol.Digest, error) {
+type V02SourceReview struct {
+	Trust, Interruptions []protocol.Digest
+	PolicyChecks         []V02SemanticCheck
+}
+
+func (in V02Inspection) VerifySource() (V02SourceReview, error) {
 	inv, err := in.inventory()
 	if err != nil {
-		return nil, nil, err
+		return V02SourceReview{}, err
 	}
+	review := V02SourceReview{Trust: inv.trustIDs, PolicyChecks: in.checkAXTrustPolicy(inv)}
 	var backend []string
 	for _, id := range inv.ordered {
 		run := inv.executions[id]
@@ -368,14 +374,69 @@ func (in V02Inspection) VerifySource() ([]protocol.Digest, []protocol.Digest, er
 		}
 	}
 	if (len(backend) > 0) != in.Request.Source.Backend {
-		return inv.trustIDs, nil, sourceMismatch("source branch differs from Evidence execution inventory")
+		return review, sourceMismatch("source branch differs from Evidence execution inventory")
 	}
 	if len(backend) == 0 {
-		return inv.trustIDs, nil, nil
+		return review, nil
 	}
 	interruptions, err := in.verifyBatch(inv, backend)
 	sort.Slice(interruptions, func(i, j int) bool { return interruptions[i].String() < interruptions[j].String() })
-	return inv.trustIDs, slices.Compact(interruptions), err
+	review.Interruptions = slices.Compact(interruptions)
+	return review, err
+}
+
+func (in V02Inspection) checkAXTrustPolicy(inv evidenceInventory) []V02SemanticCheck {
+	var invalid, disallowed []protocol.Digest
+	for _, pin := range inv.trustIDs {
+		trust := inv.trustRows[pin.String()]
+		if !protocol.KnownTrustCategory(trust.Category) || !axValidTrustScope(inv, trust) {
+			invalid = append(invalid, pin)
+		}
+		if !slices.Contains(in.Request.AssurancePolicy.AllowedTrustCategories, trust.Category) {
+			disallowed = append(disallowed, pin)
+		}
+	}
+	var checks []V02SemanticCheck
+	if len(invalid) != 0 {
+		checks = append(checks, V02SemanticCheck{Kind: "state-support", Outcome: "rejected", Code: "invalid-state-support", Trust: invalid})
+	}
+	if len(disallowed) != 0 {
+		checks = append(checks, V02SemanticCheck{Kind: "state-support", Outcome: "incomplete", Code: "trust-not-allowed", Trust: disallowed})
+	} else if len(invalid) == 0 {
+		check := V02SemanticCheck{Kind: "state-support", Outcome: "passed", Code: "state-support-checked"}
+		if len(inv.trustIDs) != 0 {
+			check.Outcome, check.Trust = "trusted", inv.trustIDs
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
+func axValidTrustScope(inv evidenceInventory, trust trustV02) bool {
+	kind, ref := trust.Scope.Kind, trust.Scope.Ref
+	if trust.Category == "proof-backend" {
+		return kind == "tool" && slices.Contains(inv.tools[ref].Roles, "prover")
+	}
+	if trust.Category == "production-generator" {
+		return kind == "execution" && inv.executions[ref].Mode == solveMode
+	}
+	switch kind {
+	case "execution":
+		_, ok := inv.executions[ref]
+		return ok
+	case "tool":
+		_, ok := inv.tools[ref]
+		return ok
+	case "artifact":
+		_, ok := inv.artifacts[ref]
+		return ok
+	case "ir":
+		return ref == inv.subject.Document || ref == inv.subject.IR
+	case "program":
+		return ref == inv.subject.Document
+	default:
+		return false
+	}
 }
 
 func sourceMismatch(detail string) error {

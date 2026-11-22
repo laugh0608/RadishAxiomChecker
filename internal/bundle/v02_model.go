@@ -136,43 +136,6 @@ func (in V02Inspection) checkAXModels(doc axiomir.Document, inv evidenceInventor
 
 func (in V02Inspection) verifyAXModel(doc axiomir.Document, inv evidenceInventory, solveRun, replay executionV02,
 	solve axSolve, ledger *resourcebudget.Ledger) error {
-	r := solve.request
-	var limits struct {
-		Component    axModelLimits
-		ProcessOuter json.RawMessage `json:"process_outer"`
-		ToolInternal json.RawMessage `json:"tool_internal"`
-	}
-	if err := decodeStructure(r.Limits, &limits); err != nil || !axCanonicalLimits(r.Limits) {
-		return axBadModel("invalid bound model limits")
-	}
-	var outer struct {
-		Stdin  uint64 `json:"stdin_bytes,string"`
-		Stdout uint64 `json:"stdout_bytes,string"`
-		Stderr uint64 `json:"stderr_bytes,string"`
-		Wall   uint64 `json:"wall_clock_ms,string"`
-		Memory uint64 `json:"working_memory_bytes,string"`
-	}
-	if err := decodeStructure(limits.ProcessOuter, &outer); err != nil {
-		return axBadModel("invalid bound process limits")
-	}
-	if outer.Stdin != 1048576 || outer.Stdout != 4194304 || outer.Stderr != 65536 ||
-		outer.Wall != 6000 || outer.Memory != 134217728 ||
-		string(limits.ToolInternal) != `{"semantic_steps":"1000000","wall_clock_ms":"5000"}` {
-		return axBadModel("wrong production process limits")
-	}
-	budget := axModelBudget{limits: limits.Component, ledger: ledger}
-	symbols, err := in.artifact(inv, r.Symbols, "axiom-p4-query-symbols", "0.1")
-	if err != nil {
-		return err
-	}
-	layout, err := in.artifact(inv, r.Layout, "axiom-p4-input-layout", "0.1")
-	if err != nil {
-		return err
-	}
-	query, err := in.artifact(inv, r.Query.RawDigest, "axiom-smtlib2-qf-uflia-query0.3", "0.3")
-	if err != nil {
-		return err
-	}
 	candidateRaw, err := in.artifact(inv, input(replay, "model-world-candidate"), "axiom-p4-model-world-candidate", "0.1")
 	if err != nil {
 		return err
@@ -181,24 +144,16 @@ func (in V02Inspection) verifyAXModel(doc axiomir.Document, inv evidenceInventor
 	if err != nil {
 		return err
 	}
-	if uint64(len(symbols)) > budget.limits.SymbolBytes || uint64(len(layout)) > budget.limits.LayoutBytes ||
-		uint64(len(candidateRaw)) > budget.limits.CandidateBytes || uint64(len(worldRaw)) > budget.limits.WorldBytes ||
-		uint64(len(query)) > min(outer.Stdin, budget.limits.Query.Base.Output) || uint64(len(solve.stdout)) > outer.Stdout ||
-		inv.artifacts[solve.capture.Stderr.Artifact].ByteLength > outer.Stderr ||
-		inv.artifacts[input(solveRun, "request")].ByteLength > budget.limits.RequestBytes ||
-		inv.artifacts[output(solveRun, "response")].ByteLength > budget.limits.ResponseBytes {
-		return axModelLimit("bound model artifact bytes")
-	}
-
-	// Budget the live P4-A inputs/indexes on the same invocation ledger.
 	owner := "v0.2-ax-model"
 	defer ledger.ReleaseLogical(owner)
-	scratch := 16*uint64(len(symbols)+len(layout)+len(candidateRaw)+len(worldRaw)+len(solve.stdout)) + uint64(len(query))
-	if err := ledger.AcquireLogical(owner, scratch); err != nil {
+	rebuilt, err := in.rebuildAXModel(doc, inv, solveRun, solve, ledger, owner, uint64(len(candidateRaw)+len(worldRaw)))
+	if err != nil {
 		return err
 	}
-
-	if err := axModelParseJSON(candidateRaw, &budget); err != nil {
+	if uint64(len(candidateRaw)) > rebuilt.budget.limits.CandidateBytes || uint64(len(worldRaw)) > rebuilt.budget.limits.WorldBytes {
+		return axModelLimit("bound model artifact bytes")
+	}
+	if err := axModelParseJSON(candidateRaw, &rebuilt.budget); err != nil {
 		return err
 	}
 	var candidate axModelCandidate
@@ -211,34 +166,94 @@ func (in V02Inspection) verifyAXModel(doc axiomir.Document, inv evidenceInventor
 		return axBadModel("model candidate or world binding differs")
 	}
 
+	if err := rebuilt.budget.compareJSON(worldRaw, rebuilt.world, rebuilt.budget.limits.WorldBytes, "rebuilt model world differs"); err != nil {
+		return err
+	}
+	if err := rebuilt.budget.compareJSON(candidate.TextClasses, rebuilt.classes, rebuilt.budget.limits.CandidateBytes, "rebuilt model Text classes differ"); err != nil {
+		return err
+	}
+	return ledger.Checkpoint()
+}
+
+type axRebuiltModel struct {
+	world, classes []any
+	budget         axModelBudget
+}
+
+// rebuildAXModel reconstructs the world before applying the production cap on
+// encoded world bytes. Interrupted model attempts have no candidate artifact.
+func (in V02Inspection) rebuildAXModel(doc axiomir.Document, inv evidenceInventory, solveRun executionV02, solve axSolve,
+	ledger *resourcebudget.Ledger, owner string, extraBytes uint64) (axRebuiltModel, error) {
+	r := solve.request
+	var limits struct {
+		Component    axModelLimits
+		ProcessOuter json.RawMessage `json:"process_outer"`
+		ToolInternal json.RawMessage `json:"tool_internal"`
+	}
+	if err := decodeStructure(r.Limits, &limits); err != nil || !axCanonicalLimits(r.Limits) {
+		return axRebuiltModel{}, axBadModel("invalid bound model limits")
+	}
+	var outer struct {
+		Stdin  uint64 `json:"stdin_bytes,string"`
+		Stdout uint64 `json:"stdout_bytes,string"`
+		Stderr uint64 `json:"stderr_bytes,string"`
+		Wall   uint64 `json:"wall_clock_ms,string"`
+		Memory uint64 `json:"working_memory_bytes,string"`
+	}
+	if err := decodeStructure(limits.ProcessOuter, &outer); err != nil {
+		return axRebuiltModel{}, axBadModel("invalid bound process limits")
+	}
+	if outer.Stdin != 1048576 || outer.Stdout != 4194304 || outer.Stderr != 65536 ||
+		outer.Wall != 6000 || outer.Memory != 134217728 ||
+		string(limits.ToolInternal) != `{"semantic_steps":"1000000","wall_clock_ms":"5000"}` {
+		return axRebuiltModel{}, axBadModel("wrong production process limits")
+	}
+	budget := axModelBudget{limits: limits.Component, ledger: ledger}
+	symbols, err := in.artifact(inv, r.Symbols, "axiom-p4-query-symbols", "0.1")
+	if err != nil {
+		return axRebuiltModel{}, err
+	}
+	layout, err := in.artifact(inv, r.Layout, "axiom-p4-input-layout", "0.1")
+	if err != nil {
+		return axRebuiltModel{}, err
+	}
+	query, err := in.artifact(inv, r.Query.RawDigest, "axiom-smtlib2-qf-uflia-query0.3", "0.3")
+	if err != nil {
+		return axRebuiltModel{}, err
+	}
+	if uint64(len(symbols)) > budget.limits.SymbolBytes || uint64(len(layout)) > budget.limits.LayoutBytes ||
+		uint64(len(query)) > min(outer.Stdin, budget.limits.Query.Base.Output) || uint64(len(solve.stdout)) > outer.Stdout ||
+		inv.artifacts[solve.capture.Stderr.Artifact].ByteLength > outer.Stderr ||
+		inv.artifacts[input(solveRun, "request")].ByteLength > budget.limits.RequestBytes ||
+		inv.artifacts[output(solveRun, "response")].ByteLength > budget.limits.ResponseBytes {
+		return axRebuiltModel{}, axModelLimit("bound model artifact bytes")
+	}
+	scratch := 16*(uint64(len(symbols)+len(layout)+len(solve.stdout))+extraBytes) + uint64(len(query))
+	if err := ledger.AcquireLogical(owner, scratch); err != nil {
+		return axRebuiltModel{}, err
+	}
 	inputs := doc.AXModelInputs()
 	if err := axVerifyModelLayout(layout, r, inputs, &budget); err != nil {
-		return err
+		return axRebuiltModel{}, err
 	}
 	literals := doc.AXModelTextLiterals()
 	free, err := axExpectedFree(inputs, literals, &budget)
 	if err != nil {
-		return err
+		return axRebuiltModel{}, err
 	}
 	sorts, err := axVerifyModelSymbols(symbols, query, r.Query.RawDigest, free, &budget)
 	if err != nil {
-		return err
+		return axRebuiltModel{}, err
 	}
 	model, err := axParseSAT(solve.stdout, sorts, free, &budget)
 	if err != nil {
-		return err
+		return axRebuiltModel{}, err
 	}
 	world, classes, err := axBuildModelWorld(doc, inputs, free, model, literals, &budget)
 	if err != nil {
-		return err
+		return axRebuiltModel{}, err
 	}
-	if err := budget.compareJSON(worldRaw, world, budget.limits.WorldBytes, "rebuilt model world differs"); err != nil {
-		return err
-	}
-	if err := budget.compareJSON(candidate.TextClasses, classes, budget.limits.CandidateBytes, "rebuilt model Text classes differ"); err != nil {
-		return err
-	}
-	return ledger.Checkpoint()
+	return axRebuiltModel{world, classes, budget}, nil
 }
 
 func axCanonicalLimits(raw []byte) bool {

@@ -306,6 +306,10 @@ func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV0
 		request.Layout != input(run, "layout") || request.Symbols != input(run, "symbols") {
 		return sourceMismatch("solver request differs from target, IR, query or execution inputs")
 	}
+	if run.Rule == axSolverRules && !axBoundSolveLimits(request.Limits, run.Limits) {
+		return sourceMismatch("solver request limits differ from execution limits")
+	}
+
 	if _, err := in.artifact(inv, binding.Generator, "generator-source", "0.1"); err != nil {
 		return err
 	}
@@ -313,6 +317,40 @@ func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV0
 		return err
 	}
 	return nil
+}
+
+func axBoundSolveLimits(raw []byte, limits []limitV02) bool {
+	var request struct {
+		Outer struct {
+			Stdin  string `json:"stdin_bytes"`
+			Stdout string `json:"stdout_bytes"`
+			Stderr string `json:"stderr_bytes"`
+			Wall   string `json:"wall_clock_ms"`
+			Memory string `json:"working_memory_bytes"`
+		} `json:"process_outer"`
+		Tool struct {
+			Steps string `json:"semantic_steps"`
+			Wall  string `json:"wall_clock_ms"`
+		} `json:"tool_internal"`
+	}
+	if json.Unmarshal(raw, &request) != nil || !axCanonicalLimits(raw) {
+		return false
+	}
+	want := []limitV02{
+		{"internal-semantic-steps", "step", request.Tool.Steps},
+		{"internal-wall-clock", "millisecond", request.Tool.Wall},
+		{"outer-stderr", "byte", request.Outer.Stderr},
+		{"outer-stdin", "byte", request.Outer.Stdin},
+		{"outer-stdout", "byte", request.Outer.Stdout},
+		{"outer-wall-clock", "millisecond", request.Outer.Wall},
+		{"outer-working-memory", "byte", request.Outer.Memory},
+	}
+	for _, limit := range want {
+		if !canonicalUint(limit.Value) {
+			return false
+		}
+	}
+	return slices.Equal(want, limits)
 }
 
 func (in V02Inspection) checkStream(inv evidenceInventory, stream referenceV02) error {
