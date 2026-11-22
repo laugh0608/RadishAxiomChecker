@@ -51,47 +51,7 @@ func visitAXTableV02(value strictjson.Value) error {
 	return nil
 }
 
-type AXTableReplay struct {
-	InputWF, Pre, Guaranteed, Forward, Backward bool
-}
-
-// ReplayAXTable evaluates WF and Pre before computing the addressed
-// guarantee or key relation from a concrete, already source-bound world.
-func (document Document) ReplayAXTable(target ObligationDefinition, world ConcreteWorld, limits ExecutionLimits) (AXTableReplay, error) {
-	if limits.Ledger != nil {
-		if limits.Owner == "" {
-			limits.Owner = "axiom-ir-v0.2-replay"
-		}
-		defer limits.Ledger.ReleaseLogical(limits.Owner)
-	}
-	out := AXTableReplay{InputWF: document.CheckCompleteInputWorld(world).WellFormed}
-	if !out.InputWF {
-		return out, nil
-	}
-	pre, err := document.EvaluateAssumesWithLimits(world, limits)
-	if err != nil {
-		return out, err
-	}
-	out.Pre = pre.AllTrue
-	if !out.Pre {
-		return out, nil
-	}
-	execution, err := document.executeValidated(world, limits)
-	if err != nil {
-		return out, err
-	}
-	switch target.Kind {
-	case "contract-guarantee":
-		out.Guaranteed, err = document.EvaluateGuaranteeWithLimits(target.Subject.ID, world, execution.Outputs, limits)
-	case "row-coverage":
-		out.Forward, out.Backward, err = document.replayCoverage(target.Subject.ID, execution, limits)
-	default:
-		err = rejection.New(unsupportedV02, "target is outside the AX-B01 replay slice")
-	}
-	return out, err
-}
-
-func (document Document) replayCoverage(id protocol.Digest, execution ProgramExecution, limits ExecutionLimits) (bool, bool, error) {
+func (document Document) replayCoverage(id protocol.Digest, execution ProgramExecution, evaluator *concreteEvaluator) (bool, bool, error) {
 	node := document.nodes[id]
 	if node.kind != "filter" && node.kind != "map" {
 		return false, false, rejection.New(unsupportedV02, "coverage node is outside the AX-B01 slice")
@@ -101,7 +61,6 @@ func (document Document) replayCoverage(id protocol.Digest, execution ProgramExe
 	target := execution.nodes[id]
 	outputKey := document.tables[node.tableType].primaryKey
 	sourceKey := document.tables[from.tableType].primaryKey
-	evaluator := concreteEvaluator{document: document, maxSteps: limits.MaxSemanticSteps, ledger: limits.Ledger}
 	var predicate strictjson.Value
 	if node.kind == "filter" {
 		predicate, _ = member(node.definition, "predicate")
@@ -115,8 +74,11 @@ func (document Document) replayCoverage(id protocol.Digest, execution ProgramExe
 	expected := make(map[string]int, len(source.Rows))
 	actual := make(map[string]int, len(target.Rows))
 	for _, row := range source.Rows {
+		if err := evaluator.chargeSteps(uint64(1 + len(sourceKey))); err != nil {
+			return false, false, err
+		}
 		if node.kind == "filter" {
-			value, err := evaluator.evaluate(predicate, []evaluationValue{{kind: recordValue, record: &row}})
+			value, err := evaluator.evaluateChild(predicate, []evaluationValue{{kind: recordValue, record: &row}}, "predicate")
 			if err != nil {
 				return false, false, err
 			}
@@ -128,6 +90,9 @@ func (document Document) replayCoverage(id protocol.Digest, execution ProgramExe
 		expected[key]++
 	}
 	for _, row := range target.Rows {
+		if err := evaluator.chargeSteps(uint64(1 + len(outputKey))); err != nil {
+			return false, false, err
+		}
 		key := keyIdentity(row, outputKey)
 		actual[key]++
 	}

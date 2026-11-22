@@ -37,8 +37,14 @@ func (in V02Inspection) checkAXReplayHistory(doc axiomir.Document, inv evidenceI
 	unsat := map[string]axAttestation{}
 	replays := map[string]*axViolation{}
 	supported := func(run executionV02) bool {
-		kind := targets[run.Obligation].Kind
-		return run.Result.Kind == "completed" && (kind == "contract-guarantee" || kind == "row-coverage")
+		if run.Result.Kind != "completed" {
+			return false
+		}
+		switch targets[run.Obligation].Kind {
+		case "numeric-range", "totality", "key-cardinality", "contract-guarantee", "row-coverage":
+			return true
+		}
+		return false
 	}
 	for _, entry := range batch.Executions {
 		if ledger.Checkpoint() != nil {
@@ -225,52 +231,54 @@ func (in V02Inspection) checkAXReplay(doc axiomir.Document, inv evidenceInventor
 		!bytes.Equal(worldRaw, candidate.World) || !axReplayBudget(observation.Limits, observation.Usage, run.Limits) {
 		return &fail, nil
 	}
-	// A WF, Pre-satisfying world can refute an IR obligation on its own.
-	// Full P4-A model-to-world replay is still open.
+	// This check decides the obligation over the bound concrete world.
+	// The independent model-to-world comparison is reported separately.
 	if !bytes.HasPrefix(solve.stdout, []byte("sat\n")) {
 		return nil, nil
 	}
+	incomplete := axTargetCheck("state-support", "incomplete", "source-unavailable", run.Obligation, observationPin, worldPin)
 	limits := requestEnvelopeLimits
 	limits.Counter = ledger
 	world, err := doc.DecodeAXTableWorld(worldRaw, limits)
 	if err != nil {
 		if code, _ := rejection.CodeOf(err); code == rejection.ResourceLimit {
-			return nil, nil
+			return &incomplete, nil
 		}
 		return &fail, nil
 	}
 	steps, _ := in.Request.Limit("semantic-steps")
 	memory, _ := in.Request.Limit("working-memory")
-	facts, err := doc.ReplayAXTable(target, world, axiomir.ExecutionLimits{MaxLogicalBytes: memory, MaxSemanticSteps: steps,
+	replay, err := doc.ReplayAXTable(target, world, axiomir.ExecutionLimits{MaxLogicalBytes: memory, MaxSemanticSteps: steps,
 		Ledger: ledger, Owner: "v0.2-ax-replay"})
-	if err != nil || !facts.InputWF || !facts.Pre {
-		return nil, nil
+	if err != nil {
+		return &incomplete, nil
+	}
+	if replay.Outcome != source.Terminal.Outcome {
+		return &fail, nil
+	}
+	// WF has been checked, but the exact diagnostic fields are outside this
+	// slice. A claimed target result for such a world has already failed above.
+	if replay.Outcome == "input-rejected" {
+		var reported struct{ Kind string }
+		if json.Unmarshal(observation.Result, &reported) != nil || reported.Kind != replay.Outcome {
+			return &fail, nil
+		}
+		return &incomplete, nil
+	}
+	expected, err := encodeV02WithLimits(replay.Detail, limits)
+	if err != nil {
+		return &incomplete, nil
+	}
+	if !bytes.Equal(observation.Result, expected) {
+		return &fail, nil
 	}
 	var violation *axViolation
-	var expected map[string]any
-	id := target.Subject.ID.String()
-	kind := "target-not-violated"
-	switch target.Kind {
-	case "row-coverage":
-		if !facts.Forward || !facts.Backward {
-			return nil, nil
+	if replay.Outcome == "target-violated" {
+		var result struct{ Witness json.RawMessage }
+		if err := json.Unmarshal(expected, &result); err != nil || result.Witness == nil {
+			return &incomplete, nil
 		}
-		expected = map[string]any{"kind": kind, "observation": map[string]any{
-			"kind": target.Kind, "node": id, "ready": true, "forward": true, "backward": true}}
-	case "contract-guarantee":
-		if facts.Guaranteed {
-			expected = map[string]any{"kind": kind, "observation": map[string]any{
-				"kind": target.Kind, "contract": id, "program_ok": true, "formula_ok": true, "value": true}}
-		} else {
-			kind = "target-violated"
-			witness := map[string]any{"kind": target.Kind, "contract": id, "reason": "false",
-				"cause": map[string]any{"anchor": id, "path": []string{"expression"}, "context": []string{}}}
-			expected = map[string]any{"kind": kind, "witness": witness}
-			violation = &axViolation{entry.Execution, observationPin, worldRaw, encodeV02(witness)}
-		}
-	}
-	if kind != source.Terminal.Outcome || !matchesV02(observation.Result, expected) {
-		return &fail, nil
+		violation = &axViolation{entry.Execution, observationPin, worldRaw, result.Witness}
 	}
 	check := axTargetCheck("counterexample-replay", "passed", "verification-checked", run.Obligation, observationPin, worldPin)
 	return &check, violation

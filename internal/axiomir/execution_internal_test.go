@@ -24,13 +24,13 @@ func TestAXCoverageUsesLocalFilterAndMapKeys(t *testing.T) {
 			continue
 		}
 		facts, err := document.ReplayAXTable(target, world, internalExecutionLimits())
-		if err != nil || !facts.InputWF || !facts.Pre {
+		if err != nil {
 			t.Fatalf("%s could not be replayed: %+v, %v", target.Kind, facts, err)
 		}
-		if target.Kind == "contract-guarantee" && facts.Guaranteed {
+		if target.Kind == "contract-guarantee" && facts.Outcome != "target-violated" {
 			t.Fatal("wrong-drop-zero should violate the guarantee")
 		}
-		if target.Kind == "row-coverage" && (!facts.Forward || !facts.Backward) {
+		if target.Kind == "row-coverage" && facts.Outcome != "target-not-violated" {
 			t.Fatalf("coverage failed at %s: %+v", target.Subject.ID, facts)
 		}
 		found[target.Kind]++

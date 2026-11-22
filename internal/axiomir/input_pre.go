@@ -2,6 +2,7 @@ package axiomir
 
 import (
 	"math/big"
+	"strconv"
 
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
 	"radishaxiom.dev/independent-checker-go/internal/rejection"
@@ -34,6 +35,7 @@ type concreteEvaluator struct {
 	steps    uint64
 	maxSteps uint64
 	ledger   *resourcebudget.Ledger
+	replay   *axExpressionTrace
 }
 
 // EvaluateAssumes evaluates the locked input-only assume subset independently
@@ -146,7 +148,7 @@ func (evaluator *concreteEvaluator) evaluate(
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		record, err := evaluator.evaluate(fields["record"], environment)
+		record, err := evaluator.evaluateChild(fields["record"], environment, "record")
 		if err != nil {
 			return evaluationValue{}, err
 		}
@@ -167,7 +169,7 @@ func (evaluator *concreteEvaluator) evaluate(
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		operand, err := evaluator.evaluate(fields["value"], environment)
+		operand, err := evaluator.evaluateChild(fields["value"], environment, "value")
 		if err != nil || operand.kind != boolValue {
 			return evaluationValue{}, concreteBoolError(err, "not evaluation requires Bool")
 		}
@@ -182,24 +184,27 @@ func (evaluator *concreteEvaluator) evaluate(
 			return evaluationValue{}, err
 		}
 		truth := true
-		for _, child := range values {
-			operand, err := evaluator.evaluate(child, environment)
+		var fault error
+		for index, child := range values {
+			operand, err := evaluator.evaluateChild(child, environment, "values", strconv.Itoa(index))
+			if evaluator.isAXRangeFault(err) {
+				if fault == nil {
+					fault = err
+				}
+				continue
+			}
 			if err != nil || operand.kind != boolValue {
 				return evaluationValue{}, concreteBoolError(err, "and evaluation requires Bool operands")
 			}
 			truth = truth && operand.truth
 		}
-		return evaluationValue{kind: boolValue, truth: truth}, nil
+		return evaluationValue{kind: boolValue, truth: truth}, fault
 	case "eq":
 		fields, err := object(value, "left", "op", "right")
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		left, err := evaluator.evaluate(fields["left"], environment)
-		if err != nil {
-			return evaluationValue{}, err
-		}
-		right, err := evaluator.evaluate(fields["right"], environment)
+		left, right, err := evaluator.evaluatePair(fields["left"], fields["right"], environment, []string{"left"}, []string{"right"})
 		if err != nil {
 			return evaluationValue{}, err
 		}
@@ -210,11 +215,7 @@ func (evaluator *concreteEvaluator) evaluate(
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		left, err := evaluator.evaluate(fields["left"], environment)
-		if err != nil {
-			return evaluationValue{}, err
-		}
-		right, err := evaluator.evaluate(fields["right"], environment)
+		left, right, err := evaluator.evaluatePair(fields["left"], fields["right"], environment, []string{"left"}, []string{"right"})
 		if err != nil {
 			return evaluationValue{}, err
 		}
@@ -231,48 +232,42 @@ func (evaluator *concreteEvaluator) evaluate(
 		if err != nil || len(values) != 2 {
 			return evaluationValue{}, concreteIntError(err, "int_add evaluation requires exactly two Int operands")
 		}
-		left, err := evaluator.evaluate(values[0], environment)
-		if err != nil {
-			return evaluationValue{}, err
-		}
-		right, err := evaluator.evaluate(values[1], environment)
+		evaluator.observeAXArithmetic()
+		left, right, err := evaluator.evaluatePair(values[0], values[1], environment, []string{"values", "0"}, []string{"values", "1"})
 		if err != nil {
 			return evaluationValue{}, err
 		}
 		if left.kind != intValue || right.kind != intValue || left.integer == nil || right.integer == nil {
 			return evaluationValue{}, concreteIntError(nil, "int_add evaluation requires Int operands")
 		}
-		return evaluator.checkedInteger(new(big.Int).Add(left.integer, right.integer), fields["result_type"])
+		return evaluator.checkedArithmetic(new(big.Int).Add(left.integer, right.integer), fields["result_type"], left.integer, right.integer)
 	case "int_sub":
+		evaluator.observeAXArithmetic()
 		fields, err := object(value, "left", "op", "result_type", "right")
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		left, err := evaluator.evaluate(fields["left"], environment)
-		if err != nil {
-			return evaluationValue{}, err
-		}
-		right, err := evaluator.evaluate(fields["right"], environment)
+		left, right, err := evaluator.evaluatePair(fields["left"], fields["right"], environment, []string{"left"}, []string{"right"})
 		if err != nil {
 			return evaluationValue{}, err
 		}
 		if left.kind != intValue || right.kind != intValue || left.integer == nil || right.integer == nil {
 			return evaluationValue{}, concreteIntError(nil, "int_sub evaluation requires Int operands")
 		}
-		return evaluator.checkedInteger(new(big.Int).Sub(left.integer, right.integer), fields["result_type"])
+		return evaluator.checkedArithmetic(new(big.Int).Sub(left.integer, right.integer), fields["result_type"], left.integer, right.integer)
 	case "if":
 		fields, err := object(value, "condition", "else", "op", "result_type", "then")
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		condition, err := evaluator.evaluate(fields["condition"], environment)
+		condition, err := evaluator.evaluateChild(fields["condition"], environment, "condition")
 		if err != nil || condition.kind != boolValue {
 			return evaluationValue{}, concreteBoolError(err, "if evaluation requires a Bool condition")
 		}
 		if condition.truth {
-			return evaluator.evaluate(fields["then"], environment)
+			return evaluator.evaluateChild(fields["then"], environment, "then")
 		}
-		return evaluator.evaluate(fields["else"], environment)
+		return evaluator.evaluateChild(fields["else"], environment, "else")
 	case "forall_rows":
 		fields, err := object(value, "body", "op", "table")
 		if err != nil {
@@ -282,6 +277,8 @@ func (evaluator *concreteEvaluator) evaluate(
 		if err != nil {
 			return evaluationValue{}, err
 		}
+		truth := true
+		var fault error
 		for rowIndex := range table.Rows {
 			if err := evaluator.step(); err != nil {
 				return evaluationValue{}, err
@@ -289,15 +286,22 @@ func (evaluator *concreteEvaluator) evaluate(
 			bodyEnvironment := prependEvaluation(
 				evaluationValue{kind: recordValue, record: &table.Rows[rowIndex]}, environment,
 			)
-			body, err := evaluator.evaluate(fields["body"], bodyEnvironment)
+			body, err := evaluator.evaluateForallBody(fields["body"], fields["table"], table, &table.Rows[rowIndex], bodyEnvironment)
+			if evaluator.isAXRangeFault(err) {
+				if fault == nil {
+					fault = err
+				}
+				continue
+			}
 			if err != nil || body.kind != boolValue {
 				return evaluationValue{}, concreteBoolError(err, "forall_rows body evaluation requires Bool")
 			}
-			if !body.truth {
-				return evaluationValue{kind: boolValue, truth: false}, nil
+			truth = truth && body.truth
+			if !truth && evaluator.replay == nil {
+				break
 			}
 		}
-		return evaluationValue{kind: boolValue, truth: true}, nil
+		return evaluationValue{kind: boolValue, truth: truth}, fault
 	case "lookup":
 		fields, err := object(value, "keys", "op", "table")
 		if err != nil {
@@ -315,11 +319,21 @@ func (evaluator *concreteEvaluator) evaluate(
 			return evaluationValue{}, rejection.New(rejection.ConcreteCheckMismatch, "lookup key arity differs from the concrete table primary key")
 		}
 		keys := make([]evaluationValue, len(keyExpressions))
+		var fault error
 		for index, expression := range keyExpressions {
-			keys[index], err = evaluator.evaluate(expression, environment)
+			keys[index], err = evaluator.evaluateChild(expression, environment, "keys", strconv.Itoa(index))
+			if evaluator.isAXRangeFault(err) {
+				if fault == nil {
+					fault = err
+				}
+				continue
+			}
 			if err != nil {
 				return evaluationValue{}, err
 			}
+		}
+		if fault != nil {
+			return evaluationValue{}, fault
 		}
 		var match *ConcreteRecord
 		for rowIndex := range table.Rows {
@@ -355,7 +369,7 @@ func (evaluator *concreteEvaluator) evaluate(
 		if err != nil {
 			return evaluationValue{}, err
 		}
-		subject, err := evaluator.evaluate(fields["subject"], environment)
+		subject, err := evaluator.evaluateChild(fields["subject"], environment, "subject")
 		if err != nil {
 			return evaluationValue{}, err
 		}
@@ -363,11 +377,11 @@ func (evaluator *concreteEvaluator) evaluate(
 			return evaluationValue{}, rejection.New(rejection.ConcreteCheckMismatch, "match_option evaluation requires an optional record")
 		}
 		if !subject.some {
-			return evaluator.evaluate(fields["none"], environment)
+			return evaluator.evaluateChild(fields["none"], environment, "none")
 		}
-		return evaluator.evaluate(fields["some"], prependEvaluation(
+		return evaluator.evaluateChild(fields["some"], prependEvaluation(
 			evaluationValue{kind: recordValue, record: subject.record}, environment,
-		))
+		), "some")
 	case "count_where":
 		fields, err := object(value, "op", "predicate", "result_type", "table")
 		if err != nil {
@@ -470,16 +484,15 @@ func (evaluator *concreteEvaluator) resolveTable(value strictjson.Value) (*Concr
 }
 
 func (evaluator *concreteEvaluator) step() error {
-	if evaluator.steps >= evaluator.maxSteps {
+	return evaluator.chargeSteps(1)
+}
+
+func (evaluator *concreteEvaluator) chargeSteps(amount uint64) error {
+	if amount > evaluator.maxSteps-evaluator.steps {
 		return rejection.New(rejection.ResourceLimit, "concrete evaluation exceeds its semantic step limit")
 	}
-	evaluator.steps++
-	if evaluator.ledger != nil {
-		if err := evaluator.ledger.ChargeSemanticSteps(1); err != nil {
-			return err
-		}
-	}
-	return nil
+	evaluator.steps += amount
+	return evaluator.ledger.ChargeSemanticSteps(amount)
 }
 
 func (evaluator *concreteEvaluator) checkedInteger(
