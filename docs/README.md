@@ -62,3 +62,9 @@
 上游项目为 [RadishAxiom](https://github.com/laugh0608/RadishAxiom)。其 ADR、语义、IR / Evidence 和机器契约决定公共边界；本仓实现范围与下一步由当前状态导航。网页分支链接只用于阅读，规范 / fixture 的导入仍须绑定精确来源提交和摘要，不能作为可变运行时依赖。
 
 已发布 payload 的源身份与本仓后续文档或代码变更分别追踪。源码清单更新不重绑旧 binary、acceptance、Release 或主仓登记。
+
+## 二进制资产门禁
+
+本仓采用 [Radish 系列资产规则 v1](https://github.com/RadishIntelligence/.github/tree/main/asset-policy/v1)。单个二进制超过 5 MiB 时须登记例外，新增二进制合计超过 10 MiB 时提示复核。本仓的输出路径和例外以 [policy.tsv](../.radish-assets/policy.tsv) 为准。
+
+新克隆在仓库根目录运行 `git config --local core.hooksPath .githooks` 启用本地钩子。PR 检查会核对新增提交中的资产。可用 `bash .radish-assets/check.sh --staged` 检查暂存区。
