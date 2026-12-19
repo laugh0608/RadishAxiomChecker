@@ -16,7 +16,13 @@ type Limit struct {
 	Value uint64
 }
 
+type SourceBinding struct {
+	Backend         bool
+	Batch, Contract Digest
+}
+
 type Request struct {
+	Source          SourceBinding
 	AssurancePolicy AssurancePolicy
 	BundleManifest  Digest
 	CheckerProfile  CheckerProfile

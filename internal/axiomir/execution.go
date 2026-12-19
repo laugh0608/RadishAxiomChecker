@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
 	"radishaxiom.dev/independent-checker-go/internal/rejection"
@@ -69,6 +70,10 @@ func (document Document) Execute(world ConcreteWorld, limits ExecutionLimits) (P
 		return ProgramExecution{}, rejection.New(rejection.ConcreteCheckMismatch, "IR execution requires a Pre-satisfying input world")
 	}
 
+	return document.executeValidated(world, limits)
+}
+
+func (document Document) executeValidated(world ConcreteWorld, limits ExecutionLimits) (ProgramExecution, error) {
 	inputTables := make(map[string]ConcreteTable, len(world.Tables))
 	for _, table := range world.Tables {
 		inputTables[table.Name] = cloneConcreteTable(table)
@@ -171,11 +176,18 @@ func (document Document) executeNode(
 			return ConcreteTable{}, err
 		}
 		result := ConcreteTable{Rows: make([]ConcreteRecord, 0, len(source.Rows))}
+		var fault error
 		for rowIndex := range source.Rows {
 			if err := evaluator.step(); err != nil {
 				return ConcreteTable{}, err
 			}
-			predicate, err := evaluator.evaluate(fields["predicate"], []evaluationValue{{kind: recordValue, record: &source.Rows[rowIndex]}})
+			predicate, err := evaluator.evaluateNodeRow(fields["predicate"], []evaluationValue{{kind: recordValue, record: &source.Rows[rowIndex]}}, node.predecessors[0], "predicate")
+			if evaluator.isAXRangeFault(err) {
+				if fault == nil {
+					fault = err
+				}
+				continue
+			}
 			if err != nil || predicate.kind != boolValue {
 				return ConcreteTable{}, concreteBoolError(err, "filter predicate evaluation requires Bool")
 			}
@@ -183,7 +195,7 @@ func (document Document) executeNode(
 				result.Rows = append(result.Rows, cloneConcreteRecord(source.Rows[rowIndex]))
 			}
 		}
-		return result, nil
+		return result, fault
 	case "map":
 		source, err := predecessorTable(computed, node.predecessors[0])
 		if err != nil {
@@ -247,17 +259,24 @@ func (document Document) projectRows(
 	evaluator *concreteEvaluator,
 ) (ConcreteTable, error) {
 	result := ConcreteTable{Rows: make([]ConcreteRecord, 0, len(sources[0].Rows))}
+	var fault error
 	for rowIndex := range sources[0].Rows {
 		if err := evaluator.step(); err != nil {
 			return ConcreteTable{}, err
 		}
 		row, err := document.projectRecord(node, []evaluationValue{{kind: recordValue, record: &sources[0].Rows[rowIndex]}}, evaluator)
+		if evaluator.isAXRangeFault(err) {
+			if fault == nil {
+				fault = err
+			}
+			continue
+		}
 		if err != nil {
 			return ConcreteTable{}, err
 		}
 		result.Rows = append(result.Rows, row)
 	}
-	return result, nil
+	return result, fault
 }
 
 func (document Document) projectRecord(
@@ -267,8 +286,15 @@ func (document Document) projectRecord(
 ) (ConcreteRecord, error) {
 	table := document.tables[node.tableType]
 	row := ConcreteRecord{RecordType: table.recordType, Fields: make([]ConcreteField, 0, len(node.expressions))}
-	for _, projection := range node.expressions {
-		value, err := evaluator.evaluate(projection.value, environment)
+	var fault error
+	for index, projection := range node.expressions {
+		value, err := evaluator.evaluateNodeRow(projection.value, environment, node.predecessors[0], "fields", strconv.Itoa(index), "expression")
+		if evaluator.isAXRangeFault(err) {
+			if fault == nil {
+				fault = err
+			}
+			continue
+		}
 		if err != nil {
 			return ConcreteRecord{}, err
 		}
@@ -278,7 +304,7 @@ func (document Document) projectRecord(
 		}
 		row.Fields = append(row.Fields, ConcreteField{Name: projection.fieldName, Value: concrete})
 	}
-	return row, nil
+	return row, fault
 }
 
 type concreteGroup struct {

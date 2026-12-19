@@ -1,0 +1,65 @@
+# Independent Check v0.2 交换验收
+
+本切片基于主仓 RadishAxiom `8d924f0ec6c076f770ba9f8a36ae3263f27e51b7` 与本仓 `15001af778204b1a4fdc379eceeb0e26d02f7bd7`。候选契约原字节摘要为 `sha256:b060d887493f3d7999ad0aeb0464e669b0bd57ef445106bafe5d2b0dc1bd9317`，后端登记原字节摘要为 `sha256:82b1554a842fec6bef7e19be6f5a5618e6cf7271d0bfa8ec6fc70d87c3300a1e`。
+
+按主仓候选公开材料、规范和固定指纹进行本仓独立实现。本仓输入由调用方指定绝对规范路径并提供包外的 request、契约和适用时的 batch pin。包由 `request.jcs`、`manifest.jcs` 和 `blobs/sha256/` 组成。旧协议沿用 `check`，候选使用以下显式入口。
+
+```sh
+radishaxiom-independent-checker-go check-v0.2 \
+  --bundle-root="<canonical-realpath>" \
+  --request-pin="<request-raw-sha256>" \
+  --contract-pin="<review-contract-raw-sha256>" \
+  --batch-pin="<batch-raw-sha256>"
+```
+
+`no-backend` 省略最后一个参数。入口要求空 stdin。可形成回执时 stdout 为规范 v0.2 JCS，语义拒绝与不足均用结果字段表达。缺失 Evidence blob 时回执记录声明的 `expected_content_digest`，实测字节存在时记录 `content_digest`。两个字段都使用原字节摘要域。无法建立真实输入绑定时以非零退出报告调用失败。候选交换载荷上限取请求值与 8 MiB 的较小值，单原件仍受 1 MiB 上限约束。
+
+## 本机合成语义验收
+
+| 本仓实现提交 | 验收结果 |
+| --- | --- |
+| `091c616` | 显式交换入口、缺件回执、历史运行信任与来源身份。首轮十包为 9 个 `incomplete`、1 个 `rejected`。 |
+| `ec3eb6f` | 检查 AX-B01 的独立 P1 / P2。绑定世界上分别复核 guarantee 和 filter / map coverage，拒绝跨目标归因与同目标冲突。 |
+| `92960b7` | 公开标量 P4-A 独立重建符号、布局、world 与 Text 类。三个 AX-B01 包各九份模型逐字节匹配。模型、world、符号和布局错绑均拒绝。 |
+| `1d8a5d3` | 独立核对 S1 合法结构判定、重建 S2 空效果及 S3 两字段的值、控制和求值闭包。三候选共 12 份支持通过；确定错绑、完成材料超出生产限额均拒绝。 |
+
+P4-B 验收基线的十个原生交接包为 2 个 `rejected`、8 个 `incomplete`。两项拒绝为同目标冲突和缺历史运行信任。当前运行范围为 `simulation`。
+
+## 预算与复现
+
+P4-A 将外部记录及独立重建 JSON 的解析工作记入同一请求账本。预算副本中 `semantic-steps` 为 2,000,000 时，`correct`、`wrong-add`、`wrong-drop-zero` 分别在累计 `collection-items` 为 129,086、127,887 和 130,227 时完成九次模型核对。少 1 项时各保留前八次通过，第九次返回 `incomplete`。S1–S3 单批核对的 `correct` 集合项边界为 3,945；少 1 项保留前三项通过。两次测量各自固定实现基线，包外重新计算预算副本的 request pin。
+
+主仓合成原件及判定按固定提交复现。原请求、Evidence、批次和生产限额均保留原字节。原件生成与验收记录见主仓 `docs/records/2026-11-14-evidence-checker-v0.2-exchange.md`，P4-A 复审固定在 `3432ea3`。
+
+
+## P4-B 精确目标重放（2026-11-22）
+
+按主仓 `23e72e6` 当前顺位，从本仓 `8f5e65c` 接续。原包分别核对主仓 `packet-fingerprints.json`、`handoff-fingerprints.json` 和 `backend-structured-fingerprints.json` 的包外 pin。本批使用 Go `1.26.7` Darwin arm64。本仓以独立 P1 / P2 与直接解释重建见证，逐项比较规范重放字节及 Evidence 中绑定的反例、前提、执行和信任。
+
+| 目标 | 完整包验收 |
+| --- | --- |
+| `numeric-range` | `wrong-add` 的 map 算术实际求得 `5 + 100000 = 100005`，按原路径、活动行主键、操作数和结果类型通过。将违反改挂到因程序故障而不可达的 guarantee 算术位置后，按该目标拒绝。Go 回归另覆盖父运算的操作数故障、严格兄弟、未选分支和动态实例数。 |
+| `totality` | 指定 map 的本地范围故障、指定 filter 的自身容量故障及该故障向下游 map 传播均通过。将 map 范围故障改挂到成功的 filter 后拒绝。 |
+| `key-cardinality` | 变体中 filter 成功选出两行并超过声明容量一。容量见证通过，覆盖仍成立。下游依赖失败和 map 本地范围故障均不能充作键基数违反。后者的 `ready:false` 及实际原因通过。合法的标量片段保键，复合键重复及重复优先于容量的见证用本仓单测注入候选行核对。 |
+
+三份原容量 AX-B01 包分别通过九次 P4-B，其中新增目标各两项，共 18 项。各用包外重新固定的请求副本（150,000 个集合项、2,000,000 步）复跑时，另有 27 次 P4-A 的模型与 world 核对通过。原 `pre-false` 包的 Pre 拒绝通过。十份历史包仍为 2 个 `rejected`、8 个 `incomplete`。
+
+14 个重封装包中，七个预期观察通过，七个错绑或前置条件负例拒绝。包内重新绑定请求、制品、执行、信任、Evidence、manifest 与批次；容量对照使用另行构造的合成 IR，原 AX-B01 输入容量为 100。容量变体沿用原合成查询载荷，验收范围是目标重放及交换绑定，SMT 公式与变体的语义等价性待验。WF 失败与 Pre 失败均阻止目标结论。对 WF 失败包的逐字段输入诊断仍未独立重建。
+
+数值越界包在调用方累计 4,238 步时完成该目标重放，少一步为该目标返回 `source-unavailable / incomplete`。证据包整体可因其他义务或证书材料不足保持 `incomplete`。当时尚待复核的历史、策略、聚合与结构化中止见下节。真实后端、SMT 公式等价性和公共迁移仍待验收。
+
+
+## Attestation、历史、结论与结构化中止（2026-11-22）
+
+主仓规范与输入基线为 `23e72e6`，Checker 从 `51d0a51` 接续。按固定指纹复跑合成原包，重封装对照重新固定 Evidence、manifest、request 及适用的 batch。生产原包的字节和测试 fixture 保留原样。
+
+| 顺位 | 已复核的实现与回执 |
+| --- | --- |
+| Attestation 历史 | 按固定批次数值 ordinal 核对同义务尝试，SAT 与随后的重放只形成一个终态。完成支持保留到后续中止，多个相容结果取最后一个。同目标 `unsat` 和独立有效反例冲突时拒绝。旧支持、跨目标引用、缺必要 assumptions、求解限额错绑和删历史的完整包均拒绝。全未决以最后终态决定原因，精确引用该原因下的全部终态。 |
+| 消费侧信任策略 | 九项合成 attestation 和四项独立结构支持齐备的原包为 `accepted-with-trust`，保留 19 条原始 trust。使用同一 Evidence 改为 `certificate-required`、禁用全部信任或逐类禁用时均为 `incomplete`，附对应策略原因。证明工具与生成执行 scope 错绑拒绝。 |
+| 结论聚合 | 对已重建的合法 IR 义务从五态重算 `violated`、`inconclusive` 或 `satisfied` 及全部决定性引用。变造结论、缺引用、未知原因错误、跨目标 attempt 均拒绝。独立 companion 按拒绝、未完成、带信任接受、接受的顺序聚合，保留并存的缺项与信任。 |
+| 结构化中止 | 合成记录确认九条重复键 `model-invalid`、一条 `model-world-limit` 和一条 `replay-world-limit`。用原始 SAT 重新构建 world 或读取已绑定、经模型复核的 world，再判断生产字节上限。合法 SAT 冒充非法模型、117 字节 world 声称耗尽 117 字节限额及阶段或限额错绑均拒绝。Checker 自身预算不足为 `source-unavailable`，无法核实的生产原因继续引用原件并报告 `interruption-cause-unverified`。 |
+
+Go `1.26.7` Darwin arm64 下核对 14 个固定原包与 32 个重封装或请求副本的回执、引用命名空间和身份。十个原生交接包为 7 个 `accepted-with-trust`、2 个 `rejected`、1 个 `incomplete`。给 `model-invalid` 预算副本 150,000 个集合项和 2,000,000 步后，九条原因均确认。相同调用方预算下，原容量三个 AX-B01 包共 27 次 P4-A 和 27 次 P4-B 回归通过。源码验收另跑全量 Go 测试、vet、格式、模块闭包及源码身份。
+
+接受边界仍为合成、有绑定来源的标量 AX-B01。一般 IR、无后端接受、一般证书、完整 SMT 公式等价性与未覆盖的中止因果待验收；例如 `component-error` 和非本批的计数维度。无剩余信任的 `accepted` 聚合分支由单测核对，当前锁定后端包均有显式运行信任。真实 solver、制品资格、完整 M1 和公共迁移继续按主仓门禁推进。
