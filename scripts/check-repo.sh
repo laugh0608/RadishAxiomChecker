@@ -57,8 +57,12 @@ printf '%s\n' "$required_files" | while IFS= read -r path; do
   fi
 done
 
-if ! cmp -s AGENTS.md CLAUDE.md; then
-  echo "AGENTS.md and CLAUDE.md must be byte-identical." >&2
+expected_claude_pointer='# Claude Code Entry
+
+See @AGENTS.md
+'
+if [ "$(cat CLAUDE.md; printf x)" != "${expected_claude_pointer}x" ]; then
+  echo "CLAUDE.md must match the @AGENTS.md pointer template." >&2
   exit 1
 fi
 
