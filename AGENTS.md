@@ -14,6 +14,7 @@
 | --- | --- |
 | 当前能力、顺位、停止线与待复核问题 | [docs/status/current.md](docs/status/current.md) |
 | 分支、PR、CI、Ruleset 与外部操作停止线 | [docs/repository-governance.md](docs/repository-governance.md) |
+| 文档编写标准、元数据与 A/B/C 同步 | [docs/STANDARDS.md](docs/STANDARDS.md) |
 | 闭合源码输入清单与摘要重放 | [docs/checker-source-v0.1.md](docs/checker-source-v0.1.md) |
 | 贡献流程与完整本地验证门禁 | [CONTRIBUTING.md](CONTRIBUTING.md#本地验证) |
 | 全仓文档与代码包职责导航 | [docs/README.md](docs/README.md) |

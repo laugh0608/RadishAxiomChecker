@@ -35,6 +35,7 @@ go.mod
 cmd/radishaxiom-checker-distribution-accept/main.go
 cmd/radishaxiom-checker-payload-archive/main.go
 cmd/radishaxiom-checker-payload-distribution/main.go
+docs/STANDARDS.md
 docs/checker-payload-distribution-v0.1.md
 docs/checker-payload-retention-v0.1.md
 docs/repository-governance.md
@@ -102,6 +103,108 @@ printf '%s\n' "$text_files" | while IFS= read -r path; do
       exit 1
     fi
   fi
+done
+
+printf '%s\n' "$text_files" | while IFS= read -r path; do
+  case "$path" in
+    docs/*.md) ;;
+    *) continue ;;
+  esac
+  [ -f "$path" ] || continue
+  first_line=
+  IFS= read -r first_line < "$path" || true
+  [ "$first_line" = "---" ] || continue
+
+  awk '
+    function trim(s) {
+      sub(/^[ \t\r]+/, "", s)
+      sub(/[ \t\r]+$/, "", s)
+      return s
+    }
+    function unquote(s, first, last) {
+      s = trim(s)
+      if (length(s) >= 2) {
+        first = substr(s, 1, 1)
+        last = substr(s, length(s), 1)
+        if ((first == "\"" && last == "\"") || (first == "\047" && last == "\047")) {
+          s = trim(substr(s, 2, length(s) - 2))
+        }
+      }
+      return s
+    }
+    NR == 1 {
+      if ($0 != "---") {
+        not_fm = 1
+      }
+      next
+    }
+    not_fm || closed {
+      next
+    }
+    $0 == "---" {
+      closed = 1
+      next
+    }
+    {
+      if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#/ || $0 ~ /^[ \t]/) {
+        next
+      }
+      colon = index($0, ":")
+      if (colon == 0) {
+        next
+      }
+      key = trim(substr($0, 1, colon - 1))
+      if (key == "") {
+        next
+      }
+      fields[key] = unquote(substr($0, colon + 1))
+    }
+    END {
+      if (not_fm || !closed) {
+        exit 0
+      }
+      err = 0
+      if ("maintenance" in fields) {
+        m = fields["maintenance"]
+        if (m != "frozen" && m != "living" && m != "normative") {
+          printf "invalid frontmatter maintenance in %s: %s\n", FILENAME, m
+          err = 1
+        }
+      }
+      has_status = ("status" in fields)
+      if (has_status) {
+        s = fields["status"]
+        if (s != "open" && s != "partial" && s != "done" && s != "blocked" && s != "closed") {
+          printf "invalid frontmatter status in %s: %s\n", FILENAME, s
+          err = 1
+        }
+      }
+      has_note = ("statusNote" in fields)
+      needs_note = (has_status && (fields["status"] == "partial" || fields["status"] == "blocked"))
+      if (needs_note && (!has_note || fields["statusNote"] == "")) {
+        printf "frontmatter status=%s in %s requires non-empty statusNote\n", fields["status"], FILENAME
+        err = 1
+      }
+      if (has_note) {
+        if (!has_status) {
+          printf "frontmatter statusNote in %s requires status\n", FILENAME
+          err = 1
+        }
+        if (fields["statusNote"] == "" && !needs_note) {
+          printf "frontmatter statusNote in %s must be non-empty\n", FILENAME
+          err = 1
+        }
+      }
+      if ("authority" in fields) {
+        a = fields["authority"]
+        if (a != "reference") {
+          printf "invalid frontmatter authority in %s: %s\n", FILENAME, a
+          err = 1
+        }
+      }
+      exit err
+    }
+  ' "$path" >&2
 done
 
 workflow=.github/workflows/pr-check.yml
