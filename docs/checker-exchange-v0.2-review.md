@@ -1,3 +1,7 @@
+---
+maintenance: living
+---
+
 # Independent Check v0.2 交换验收
 
 本切片基于主仓 RadishAxiom `8d924f0ec6c076f770ba9f8a36ae3263f27e51b7` 与本仓 `15001af778204b1a4fdc379eceeb0e26d02f7bd7`。候选契约原字节摘要为 `sha256:b060d887493f3d7999ad0aeb0464e669b0bd57ef445106bafe5d2b0dc1bd9317`，后端登记原字节摘要为 `sha256:82b1554a842fec6bef7e19be6f5a5618e6cf7271d0bfa8ec6fc70d87c3300a1e`。
@@ -13,6 +17,17 @@ radishaxiom-independent-checker-go check-v0.2 \
 ```
 
 `no-backend` 省略最后一个参数。入口要求空 stdin。可形成回执时 stdout 为规范 v0.2 JCS，语义拒绝与不足均用结果字段表达。缺失 Evidence blob 时回执记录声明的 `expected_content_digest`，实测字节存在时记录 `content_digest`。两个字段都使用原字节摘要域。无法建立真实输入绑定时以非零退出报告调用失败。候选交换载荷上限取请求值与 8 MiB 的较小值，单原件仍受 1 MiB 上限约束。
+
+<a id="stdin"></a>
+
+## 查询发送中止
+
+2026-12-23 补充 `check-v0.2` 的合成来源核对。主仓 `28dfc44` 记录了本仓 `36ffaed` 对有效短前缀的误拒。保留上述两份契约摘要及 v0.1 入口。本节的 stdin 指向求解器发送的字节，Checker 命令自身仍要求空 stdin。
+
+- 请求、执行输入与查询描述符须绑定同一查询和字节数。已启动时 stdin 恰含 `kind`、`artifact`。完整且确认 EOF 用 `complete`。全量写完但未确认 EOF 用 `prefix`。两者都引用本次查询，只有前者可进入正常响应检查。
+- 短 `prefix` 仅用于中止，引用 `raw-stream / 0.1`。长度可以为零，必须短于查询，已交付的原件按字节从查询起点比较。相同摘要沿用唯一描述符和计费。缺文件保留 `artifact-missing`，不从查询合成。已知的类型、长度、内容或标记矛盾触发拒绝，仍列缺件。
+- 未启动仅允许 `{kind: absent}`，三流均缺席、无退出值，首因须为 `tool-unavailable`。已启动不能用缺席表示写了零字节。
+- [来源检查](../internal/bundle/v02_stdin.go)先核对流和有序失败事实。前缀本身不能确定超时。[历史核验](../internal/bundle/v02_history.go)只为已启动且首因、时间及请求预算均支持的 `deadline` 提供求解中止支持。其他中止原因继续受原验收范围限制。见[回归用例](../internal/bundle/v02_stdin_test.go)。
 
 ## 本机合成语义验收
 

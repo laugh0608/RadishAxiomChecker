@@ -3,6 +3,7 @@ package bundle
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
@@ -197,16 +198,7 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 		return "", err
 	}
 	if raw != nil {
-		var observation struct {
-			Format, Version, Scope, Invocation, Request, Source string
-			ElapsedMS                                           string `json:"elapsed_ms"`
-			Cleanup                                             string
-			Exit, Failures                                      json.RawMessage
-			Scheduled, Started                                  bool
-			Stdin, Stdout, Stderr                               referenceV02
-			StdoutObserved                                      string `json:"stdout_observed"`
-			StderrObserved                                      string `json:"stderr_observed"`
-		}
+		var observation solveObservationV02
 		if err := decodeCanonical(raw, &observation); err != nil {
 			return "", err
 		}
@@ -218,8 +210,11 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 		if _, err := in.artifact(inv, observation.Source, "captured-source", "0.1"); err != nil {
 			return "", err
 		}
-		if observation.Stdin.Artifact != "" && observation.Stdin.Artifact != input(run, "query") {
-			return "", sourceMismatch("observed stdin differs from solve query")
+		if err := in.verifyObservedStdin(inv, input(run, "query"), capture.Terminal, observation); err != nil {
+			return "", err
+		}
+		if !observation.validEvents(inv, capture.Terminal) {
+			return "", rejection.New(rejection.InvalidStateSupport, "capture event order or interruption cause differs")
 		}
 	}
 	switch capture.Terminal.Kind {
@@ -302,6 +297,7 @@ func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV0
 	if request.Format != "axiom-p4-solver-request" || request.Version != "0.2" ||
 		binding.IR != inv.subject.IR || binding.Document != inv.subject.Document || binding.Obligation != run.Obligation ||
 		binding.ObligationSet != batch.ObligationSet || request.Query.RawDigest != input(run, "query") ||
+		request.Query.ByteLength != strconv.FormatUint(inv.artifacts[input(run, "query")].ByteLength, 10) ||
 		request.Query.ArtifactType != "axiom-smtlib2-qf-uflia-query0.3" ||
 		request.Layout != input(run, "layout") || request.Symbols != input(run, "symbols") {
 		return sourceMismatch("solver request differs from target, IR, query or execution inputs")

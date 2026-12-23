@@ -3,7 +3,6 @@ package bundle
 import (
 	"encoding/json"
 	"slices"
-	"strconv"
 
 	"radishaxiom.dev/independent-checker-go/internal/axiomir"
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
@@ -273,17 +272,10 @@ func (in V02Inspection) checkAXSolveInterruption(inv evidenceInventory, entry ba
 	mismatch := axTargetCheck("state-support", "rejected", "invalid-state-support", run.Obligation, entry.Provenance)
 	var capture solveSourceV02
 	var request solverRequestV02
-	var observation struct {
-		Started   bool
-		ElapsedMS string `json:"elapsed_ms"`
-		Failures  []struct {
-			Code string
-			AtMS string `json:"at_ms"`
-		}
-	}
+	var observation solveObservationV02
 	if decodeCanonical(in.Blobs[inv.artifacts[entry.Provenance].ContentDigest], &capture) != nil ||
 		decodeCanonical(in.Blobs[inv.artifacts[entry.Request].ContentDigest], &request) != nil ||
-		json.Unmarshal(in.Blobs[inv.artifacts[capture.Observation].ContentDigest], &observation) != nil {
+		decodeCanonical(in.Blobs[inv.artifacts[capture.Observation].ContentDigest], &observation) != nil {
 		return mismatch
 	}
 	mismatch.Artifacts = append(mismatch.Artifacts, inv.artifacts[capture.Observation].ContentDigest)
@@ -292,26 +284,13 @@ func (in V02Inspection) checkAXSolveInterruption(inv evidenceInventory, entry ba
 			Wall string `json:"wall_clock_ms"`
 		} `json:"process_outer"`
 	}
-	if json.Unmarshal(request.Limits, &limits) != nil || !observation.Started || len(observation.Failures) == 0 {
+	if json.Unmarshal(request.Limits, &limits) != nil || !observation.Started || !observation.validEvents(inv, run.Result) {
 		return mismatch
 	}
-	limit := limits.Outer.Wall
-	if !slices.Contains(run.Limits, limitV02{"outer-wall-clock", "millisecond", limit}) {
+	if !request.matchesAXSolve(inv, run, capture) ||
+		limits.Outer.Wall != "6000" || !slices.Contains(run.Limits, limitV02{"outer-wall-clock", "millisecond", limits.Outer.Wall}) ||
+		!slices.Contains(run.Limits, limitV02{"outer-stdin", "byte", "1048576"}) {
 		return mismatch
-	}
-	deadline, a := strconv.ParseUint(limit, 10, 64)
-	elapsed, b := strconv.ParseUint(observation.ElapsedMS, 10, 64)
-	first := observation.Failures[0]
-	at, c := strconv.ParseUint(first.AtMS, 10, 64)
-	if a != nil || b != nil || c != nil || !canonicalUint(limit) || !canonicalUint(observation.ElapsedMS) ||
-		!canonicalUint(first.AtMS) || first.Code != "deadline" || at < deadline || at > elapsed {
-		return mismatch
-	}
-	for _, failure := range observation.Failures[1:] {
-		tick, err := strconv.ParseUint(failure.AtMS, 10, 64)
-		if err != nil || !canonicalUint(failure.AtMS) || tick < at || tick > elapsed {
-			return mismatch
-		}
 	}
 	return axTargetCheck("state-support", "passed", "state-support-checked", run.Obligation, capture.Observation)
 }
