@@ -203,7 +203,7 @@ func (in V02Inspection) rebuildAXModel(doc axiomir.Document, inv evidenceInvento
 	if err := decodeStructure(limits.ProcessOuter, &outer); err != nil {
 		return axRebuiltModel{}, axBadModel("invalid bound process limits")
 	}
-	if outer.Stdin != 1048576 || outer.Stdout != 4194304 || outer.Stderr != 65536 ||
+	if outer.Stdin != 1048576 || outer.Stdout != solveStdoutLimit || outer.Stderr != solveStderrLimit ||
 		outer.Wall != 6000 || outer.Memory != 134217728 ||
 		string(limits.ToolInternal) != `{"semantic_steps":"1000000","wall_clock_ms":"5000"}` {
 		return axRebuiltModel{}, axBadModel("wrong production process limits")
@@ -223,7 +223,7 @@ func (in V02Inspection) rebuildAXModel(doc axiomir.Document, inv evidenceInvento
 	}
 	if uint64(len(symbols)) > budget.limits.SymbolBytes || uint64(len(layout)) > budget.limits.LayoutBytes ||
 		uint64(len(query)) > min(outer.Stdin, budget.limits.Query.Base.Output) || uint64(len(solve.stdout)) > outer.Stdout ||
-		inv.artifacts[solve.capture.Stderr.Artifact].ByteLength > outer.Stderr ||
+		inv.artifacts[solve.capture.Stderr.pin()].ByteLength > outer.Stderr ||
 		inv.artifacts[input(solveRun, "request")].ByteLength > budget.limits.RequestBytes ||
 		inv.artifacts[output(solveRun, "response")].ByteLength > budget.limits.ResponseBytes {
 		return axRebuiltModel{}, axModelLimit("bound model artifact bytes")

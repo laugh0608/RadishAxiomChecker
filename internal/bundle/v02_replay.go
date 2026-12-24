@@ -55,16 +55,7 @@ func (in V02Inspection) axCompletedSolve(inv evidenceInventory, run executionV02
 	read := func(pin string, dst any) bool {
 		return decodeCanonical(in.Blobs[inv.artifacts[pin].ContentDigest], dst) == nil
 	}
-	var observation struct {
-		Format, Version, Scope, Invocation, Request, Source string
-		ElapsedMS                                           string `json:"elapsed_ms"`
-		Cleanup                                             string
-		Exit, Failures                                      json.RawMessage
-		Scheduled, Started                                  bool
-		Stdin, Stdout, Stderr                               referenceV02
-		StdoutObserved                                      string `json:"stdout_observed"`
-		StderrObserved                                      string `json:"stderr_observed"`
-	}
+	var observation solveObservationV02
 	var response struct {
 		Format, Version, Request string
 		OuterTermination         string `json:"outer_termination"`
@@ -76,13 +67,14 @@ func (in V02Inspection) axCompletedSolve(inv evidenceInventory, run executionV02
 		return out, false
 	}
 	if !out.request.matchesAXSolve(inv, run, out.capture) ||
-		!observation.Started || observation.Cleanup != "confirmed-empty" || string(observation.Failures) != "[]" ||
+		!observation.Started || observation.Cleanup != "confirmed-empty" ||
+		observation.Failures == nil || len(observation.Failures) != 0 ||
 		string(observation.Exit) != `{"code":"0","kind":"exited"}` || !bytes.Equal(observation.Exit, response.Exit) ||
-		observation.Stdin != (referenceV02{Kind: "complete", Artifact: input(run, "query")}) {
+		observation.Stdin.Kind != "complete" || observation.Stdin.pin() != input(run, "query") {
 		return out, false
 	}
-	out.stdout = in.Blobs[inv.artifacts[out.capture.Stdout.Artifact].ContentDigest]
-	stderr := in.Blobs[inv.artifacts[out.capture.Stderr.Artifact].ContentDigest]
+	out.stdout = in.Blobs[inv.artifacts[out.capture.Stdout.pin()].ContentDigest]
+	stderr := in.Blobs[inv.artifacts[out.capture.Stderr.pin()].ContentDigest]
 	if !utf8.Valid(stderr) || response.Stdout.Length != strconv.Itoa(len(out.stdout)) ||
 		response.Stderr.Length != strconv.Itoa(len(stderr)) ||
 		observation.StdoutObserved != response.Stdout.Length || observation.StderrObserved != response.Stderr.Length {

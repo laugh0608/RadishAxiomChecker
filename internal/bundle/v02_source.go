@@ -16,7 +16,7 @@ const replayMode = "p4-target-replay-v0.1"
 const backendContractV02 = "sha256:82b1554a842fec6bef7e19be6f5a5618e6cf7271d0bfa8ec6fc70d87c3300a1e"
 
 type limitV02 struct{ Name, Unit, Value string }
-type referenceV02 struct {
+type diagnosticReferenceV02 struct {
 	Kind     string
 	Artifact string `json:"artifact,omitempty"`
 	Ref      string `json:"ref,omitempty"`
@@ -40,7 +40,7 @@ type solveSourceV02 struct {
 	Format, Version, Scope, Invocation, Observation, Request string
 	Launch                                                   map[string]string
 	ProofPolicy                                              string `json:"proof_policy"`
-	Stdout, Stderr                                           referenceV02
+	Stdout, Stderr                                           streamReferenceV02
 	Terminal                                                 terminalV02
 }
 type replaySourceV02 struct {
@@ -187,10 +187,10 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	if len(capture.Launch) != 8 {
 		return "", sourceMismatch("wrong launch members")
 	}
-	if err := in.checkStream(inv, capture.Stdout); err != nil {
+	if err := in.checkStream(inv, capture.Stdout, solveStdoutLimit, capture.Terminal.Code == "stdout-limit"); err != nil {
 		return "", err
 	}
-	if err := in.checkStream(inv, capture.Stderr); err != nil {
+	if err := in.checkStream(inv, capture.Stderr, solveStderrLimit, capture.Terminal.Code == "stderr-limit"); err != nil {
 		return "", err
 	}
 	raw, err = in.artifact(inv, capture.Observation, "axiom-evidence-capture-observation", "0.1")
@@ -204,7 +204,7 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 		}
 		if observation.Format != "axiom-evidence-capture-observation" || observation.Version != "0.1" ||
 			observation.Scope != "simulation" || observation.Invocation != row.Invocation || observation.Request != row.Request ||
-			observation.Stdout != capture.Stdout || observation.Stderr != capture.Stderr || !observation.Scheduled {
+			!observation.Stdout.matches(capture.Stdout) || !observation.Stderr.matches(capture.Stderr) || !observation.Scheduled {
 			return "", sourceMismatch("capture observation differs from source")
 		}
 		if _, err := in.artifact(inv, observation.Source, "captured-source", "0.1"); err != nil {
@@ -220,7 +220,8 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	switch capture.Terminal.Kind {
 	case "completed":
 		status := capture.Terminal.Status
-		if !slices.Contains([]string{"sat", "unsat", "unknown"}, status) || capture.Terminal.Code != "" || len(run.Outputs) != 1 {
+		if !slices.Contains([]string{"sat", "unsat", "unknown"}, status) || capture.Terminal.Code != "" || len(run.Outputs) != 1 ||
+			capture.Stdout.Kind != "complete" || capture.Stderr.Kind != "complete" {
 			return "", sourceMismatch("invalid completed solve terminal")
 		}
 		raw, err := in.artifact(inv, output(run, "response"), "axiom-p4-solver-response-observation", "0.1")
@@ -240,8 +241,7 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 			if response.Format != "axiom-p4-solver-response-observation" || response.Version != "0.1" ||
 				response.Request != row.Request || response.OuterTermination != "none" ||
 				!response.Stdout.Complete || !response.Stderr.Complete ||
-				capture.Stdout.Kind != "complete" || capture.Stderr.Kind != "complete" ||
-				response.Stdout.Digest != capture.Stdout.Artifact || response.Stderr.Digest != capture.Stderr.Artifact {
+				response.Stdout.Digest != capture.Stdout.pin() || response.Stderr.Digest != capture.Stderr.pin() {
 				return "", sourceMismatch("response input or captured streams differ")
 			}
 		}
@@ -349,19 +349,32 @@ func axBoundSolveLimits(raw []byte, limits []limitV02) bool {
 	return slices.Equal(want, limits)
 }
 
-func (in V02Inspection) checkStream(inv evidenceInventory, stream referenceV02) error {
+const (
+	solveStdoutLimit = 4 << 20
+	solveStderrLimit = 64 << 10
+)
+
+// A missing observation leaves the actual read count unknown. The capture
+// alone still binds the primary failure and the retained stream descriptors.
+func (in V02Inspection) checkStream(inv evidenceInventory, stream streamReferenceV02, limit uint64, primaryLimit bool) error {
+	var retained uint64
 	switch stream.Kind {
 	case "absent":
-		if stream.Artifact == "" && stream.Ref == "" {
-			return nil
+		if stream.Artifact != nil {
+			return sourceMismatch("absent stream has an artifact")
 		}
 	case "complete", "prefix":
-		if stream.Ref == "" {
-			_, err := in.artifact(inv, stream.Artifact, "raw-stream", "0.1")
+		if _, err := in.artifact(inv, stream.pin(), "raw-stream", "0.1"); err != nil {
 			return err
 		}
+		retained = inv.artifacts[stream.pin()].ByteLength
+	default:
+		return sourceMismatch("invalid stream reference")
 	}
-	return sourceMismatch("invalid stream reference")
+	if retained > limit || (primaryLimit && (stream.Kind != "prefix" || retained != limit)) {
+		return rejection.New(rejection.InvalidStateSupport, "stream declaration differs from output limit")
+	}
+	return nil
 }
 
 func (in V02Inspection) verifyReplay(inv evidenceInventory, row batchEntryV02, run executionV02) (*protocol.Digest, error) {
@@ -405,7 +418,7 @@ type interruptionV02 struct {
 	Solve                                                   string `json:"solve_execution"`
 	Policy                                                  string `json:"component_policy"`
 	Cause                                                   causeV02
-	Diagnostic                                              referenceV02
+	Diagnostic                                              diagnosticReferenceV02
 }
 
 type causeV02 struct {

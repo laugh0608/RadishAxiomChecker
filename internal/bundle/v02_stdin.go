@@ -7,11 +7,25 @@ import (
 	"strconv"
 )
 
-// stdin has no "ref" member. A present but empty artifact is distinct from
-// omission, including for an attempt that never started.
-type stdinReferenceV02 struct {
+// Stream references have no "ref" member. A present but empty artifact is
+// distinct from omission, including for an attempt that never started.
+type streamReferenceV02 struct {
 	Kind     string
 	Artifact *string `json:"artifact,omitempty"`
+}
+
+func (s streamReferenceV02) pin() string {
+	if s.Artifact == nil {
+		return ""
+	}
+	return *s.Artifact
+}
+
+func (s streamReferenceV02) matches(other streamReferenceV02) bool {
+	if s.Artifact == nil || other.Artifact == nil {
+		return s == other
+	}
+	return s.Kind == other.Kind && *s.Artifact == *other.Artifact
 }
 
 type solveFailureV02 struct {
@@ -26,8 +40,7 @@ type solveObservationV02 struct {
 	Exit                                                json.RawMessage
 	Failures                                            []solveFailureV02
 	Scheduled, Started                                  bool
-	Stdin                                               stdinReferenceV02
-	Stdout, Stderr                                      referenceV02
+	Stdin, Stdout, Stderr                               streamReferenceV02
 	StdoutObserved                                      string `json:"stdout_observed"`
 	StderrObserved                                      string `json:"stderr_observed"`
 }
@@ -35,7 +48,7 @@ type solveObservationV02 struct {
 func (in V02Inspection) verifyObservedStdin(inv evidenceInventory, query string, terminal terminalV02, obs solveObservationV02) error {
 	stdin := obs.Stdin
 	if !obs.Started {
-		absent := referenceV02{Kind: "absent"}
+		absent := streamReferenceV02{Kind: "absent"}
 		if terminal.Kind != "interrupted" || terminal.Code != "tool-unavailable" ||
 			stdin.Kind != "absent" || stdin.Artifact != nil || obs.Stdout != absent || obs.Stderr != absent ||
 			obs.StdoutObserved != "0" || obs.StderrObserved != "0" || string(obs.Exit) != `{"kind":"unavailable"}` {
@@ -43,10 +56,10 @@ func (in V02Inspection) verifyObservedStdin(inv evidenceInventory, query string,
 		}
 		return nil
 	}
-	if stdin.Artifact == nil || *stdin.Artifact == "" {
+	pin := stdin.pin()
+	if pin == "" {
 		return sourceMismatch("missing observed stdin reference")
 	}
-	pin := *stdin.Artifact
 	if stdin.Kind == "complete" {
 		if pin != query {
 			return sourceMismatch("observed stdin differs from solve query")
@@ -125,11 +138,11 @@ func (obs solveObservationV02) validEvents(inv evidenceInventory, terminal termi
 			return false
 		}
 	}
-	return validObservedCount(inv, obs.Stdout, obs.StdoutObserved, 4194304, seen["stdout-limit"]) &&
-		validObservedCount(inv, obs.Stderr, obs.StderrObserved, 65536, seen["stderr-limit"])
+	return validObservedCount(inv, obs.Stdout, obs.StdoutObserved, solveStdoutLimit, seen["stdout-limit"]) &&
+		validObservedCount(inv, obs.Stderr, obs.StderrObserved, solveStderrLimit, seen["stderr-limit"])
 }
 
-func validObservedCount(inv evidenceInventory, stream referenceV02, count string, limit uint64, exceeded bool) bool {
+func validObservedCount(inv evidenceInventory, stream streamReferenceV02, count string, limit uint64, exceeded bool) bool {
 	n, err := strconv.ParseUint(count, 10, 64)
 	if err != nil || !canonicalUint(count) || (n > limit) != exceeded {
 		return false
@@ -137,7 +150,7 @@ func validObservedCount(inv evidenceInventory, stream referenceV02, count string
 	if stream.Kind == "absent" {
 		return n == 0
 	}
-	retained := inv.artifacts[stream.Artifact].ByteLength
+	retained := inv.artifacts[stream.pin()].ByteLength
 	if exceeded {
 		return stream.Kind == "prefix" && retained == limit
 	}

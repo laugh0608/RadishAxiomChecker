@@ -57,7 +57,7 @@ func TestV02StdinBindings(t *testing.T) {
 		{"unconfirmed EOF cannot complete", "prefix", &query, done, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			obs := solveObservationV02{Started: true, Stdin: stdinReferenceV02{tc.kind, tc.artifact}}
+			obs := solveObservationV02{Started: true, Stdin: streamReferenceV02{tc.kind, tc.artifact}}
 			err := in.verifyObservedStdin(inv, query, tc.end, obs)
 			if code, _ := rejection.CodeOf(err); (err == nil) != tc.ok || (err != nil && code != "source-binding-mismatch") {
 				t.Fatalf("stdin verification: %v", err)
@@ -72,7 +72,7 @@ func TestV02StdinBindings(t *testing.T) {
 		raw := in.Blobs[id]
 		delete(in.Blobs, id)
 		in.Missing = []protocol.Digest{id}
-		obs := solveObservationV02{Started: true, Stdin: stdinReferenceV02{"prefix", &short}}
+		obs := solveObservationV02{Started: true, Stdin: streamReferenceV02{"prefix", &short}}
 		if err := in.verifyObservedStdin(inv, query, interrupted, obs); err != nil || len(in.Missing) != 1 || in.Missing[0] != id {
 			t.Fatalf("invented mismatch or lost missing pin: %v", err)
 		}
@@ -80,7 +80,7 @@ func TestV02StdinBindings(t *testing.T) {
 		if err := in.verifyObservedStdin(inv, query, interrupted, obs); err == nil {
 			t.Fatal("missing blob masked false complete")
 		}
-		obs.Stdin = stdinReferenceV02{"prefix", &other}
+		obs.Stdin = streamReferenceV02{"prefix", &other}
 		if err := in.verifyObservedStdin(inv, query, interrupted, obs); err == nil {
 			t.Fatal("missing blob masked wrong length")
 		}
@@ -95,14 +95,14 @@ func TestV02AbsentStdinAndExactKeys(t *testing.T) {
 		`{"Artifact":"q","kind":"complete"}`,
 		`{"kind":"prefix","length":"0"}`,
 	} {
-		var stdin stdinReferenceV02
+		var stdin streamReferenceV02
 		if decodeCanonical([]byte(raw), &stdin) == nil {
 			t.Fatalf("non-contract shape accepted: %s", raw)
 		}
 	}
-	absent := referenceV02{Kind: "absent"}
+	absent := streamReferenceV02{Kind: "absent"}
 	base := solveObservationV02{
-		Stdin: stdinReferenceV02{Kind: "absent"}, Stdout: absent, Stderr: absent,
+		Stdin: streamReferenceV02{Kind: "absent"}, Stdout: absent, Stderr: absent,
 		StdoutObserved: "0", StderrObserved: "0", Exit: []byte(`{"kind":"unavailable"}`), ElapsedMS: "5", Cleanup: "confirmed-empty",
 		Failures: []solveFailureV02{{"tool-unavailable", "2"}},
 	}
@@ -154,7 +154,7 @@ func TestV02DeadlineEventOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			obs := solveObservationV02{Started: true, ElapsedMS: "6002", Failures: tc.events, StdoutObserved: "0", StderrObserved: "0",
 				Exit: []byte(`{"code":"9","kind":"signaled"}`), Cleanup: "incomplete",
-				Stdout: referenceV02{Kind: "absent"}, Stderr: referenceV02{Kind: "absent"}}
+				Stdout: streamReferenceV02{Kind: "absent"}, Stderr: streamReferenceV02{Kind: "absent"}}
 			if got := obs.validEvents(evidenceInventory{}, terminalV02{Kind: "interrupted", Code: "deadline"}); got != tc.ok {
 				t.Errorf("valid events = %v", got)
 			}

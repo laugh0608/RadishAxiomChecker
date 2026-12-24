@@ -29,6 +29,22 @@ radishaxiom-independent-checker-go check-v0.2 \
 - 未启动仅允许 `{kind: absent}`，三流均缺席、无退出值，首因须为 `tool-unavailable`。已启动不能用缺席表示写了零字节。
 - [来源检查](../internal/bundle/v02_stdin.go)先核对流和有序失败事实。前缀本身不能确定超时。[历史核验](../internal/bundle/v02_history.go)只为已启动且首因、时间及请求预算均支持的 `deadline` 提供求解中止支持。其他中止原因继续受原验收范围限制。见[回归用例](../internal/bundle/v02_stdin_test.go)。
 
+<a id="stderr"></a>
+
+## 输出中止与可见矛盾
+
+2026-12-24，从 `3a42670` 接续。限定 `check-v0.2` 的 simulation，沿用原契约、回执及限额。先检查仍可绑定到本次尝试的材料，再汇总缺件。缺件本身不能证明矛盾。
+
+| 可取得的材料 | [来源检查](../internal/bundle/v02_source.go)可判定的事实 |
+| --- | --- |
+| capture 和流描述符 | stdout、stderr 分别以 4 MiB、64 KiB 为上限。若终态指明该流超限，必须是恰好达到上限的 `prefix`。即便没有 observation 或原件也拒绝短一、过长、完整流或缺席。完成响应须有两条完整流 |
+| 另有 observation | 同一 invocation、请求和流引用。超限声明须对应超额计数与足额前缀，包括非首个事件。核对观察耗时、同刻顺序和首因。未超限的普通前缀允许留存量小于观察量 |
+| 缺 capture | 不能从散落的文件重建尝试。缺 observation 时不填读取量。已有矛盾保留拒绝及缺件列表，只有缺件则报告不足 |
+
+`absent` 只有 kind，另外两种流须指向 `raw-stream / 0.1`。流引用不接受诊断的 ref 字段。错绑按来源拒绝，计数、额度或事件矛盾按 `invalid-state-support` 拒绝。见[独立合成用例](../internal/bundle/v02_output_test.go)。
+
+只凭 65,536 字节的同一 stderr 原件无法分辨读到了 65,537 还是 65,538 字节。两种计数都能满足通用模拟约束。[中止复核](../internal/bundle/v02_history.go)对这类输出归因仍报告 `incomplete / source-unavailable`。独立核实求解中止仍限既有 deadline 条件。真实来源与容量另审。
+
 ## 本机合成语义验收
 
 | 本仓实现提交 | 验收结果 |
