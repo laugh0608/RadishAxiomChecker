@@ -23,6 +23,7 @@
 
 - **开工与冻结降级**：先查 `git status` 保护脏工作区；若 `docs/status/current.md` 标注 `PAUSED` / `FROZEN` / `MAINTENANCE`，默认锁定只读。
 - **两级方案确认**：审阅保持只读；需求明确且不触及规范、身份规则、依赖或可信基边界时直接实施，否则先独立查证再一次性集中确认。
+- **带建议提问**：遇到无法确定、需要项目所有者决策的事项时，提出问题的同时须附带推荐方案或建议及简短理由。
 - **原子工作流包**：用户可一次授权整条“精确提交 → 推 dev → PR → 合入 master → 快进回流 dev”原子流。
 
 ## 子代理调度
@@ -60,6 +61,7 @@
 
 - 常态串行任务直接在 `dev` 推进（普通 push 不触发 CI，不自动建临时分支或 worktree），隔离或并行写入使用 `agent/<topic>`；`master` 只通过阶段 PR 合并（禁 squash），合并后须立即将 `master` 回流至 `dev`。
 - 提交卫生（Conventional Commits）与 AI 署名由 `.githooks/commit-msg` 强制拦截；编码格式、模块闭包与源码身份由下方检查脚本兜底；默认不将 push、PR 或部署作为下一步建议或反复追问。
+- 单文件源码与文档体量由共享门禁 `.radish-size/check.sh`（`.radish-size/policy.tsv`）在 Git 钩子与 CI 强制约束（行数、UTF-8 字节数、最长单行与非空行平均字节数四维硬上限；存量超标文件只许缩小或持平，禁止压成长行规避）。
 
 ```sh
 ./scripts/check-repo.sh
