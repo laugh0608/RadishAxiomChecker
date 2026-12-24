@@ -36,7 +36,7 @@ v0.1 的历史能力盘点以 `f960603` 为基线。v0.2 通过独立的 `check-
 
 | 层面 | 已复核 | 待验收 |
 | --- | --- | --- |
-| 交换与来源 | 包外 request / contract / batch pin，预期与实测 Evidence 摘要，缺件回执，来源与历史运行信任的限定核对 | 产品 consumer、真实来源和本切片外的中止原因 |
+| 交换与来源 | 包外 request / contract / batch pin，预期与实测 Evidence 摘要，缺件回执及来源和历史信任核对。[整批预检](../checker-exchange-v0.2-review.md#preflight)后枚举原件 | 实际 I/O 上限、产品消费、真实来源与其他中止原因待验 |
 | [查询发送中止](../checker-exchange-v0.2-review.md#stdin) | 按本次查询核对完整、短前缀、实测空前缀与 EOF 未确认，区分缺件与错件。仅合成 `deadline` 可按既有规则核对超时 | 短前缀不支持正常响应。真实捕获、其他求解中止的独立归因待审 |
 | [输出中止](../checker-exchange-v0.2-review.md#stderr)与[完成响应](../checker-exchange-v0.2-review.md#stdout) | 按可见声明、计数和事件拒绝矛盾并列缺件。缺 capture 时仍核对执行直接绑定的响应与流描述符 | 只核对声明一致性。真实前缀、读取量及首因待取证。交换仍限单件 1 MiB、合计 8 MiB，容不下完整 4 MiB stdout 前缀 |
 | [stdout 归属](../checker-exchange-v0.2-review.md#ownership) | 同请求重试可共用流字节。每次调用独立绑定 capture 和 observation，逐用途核对类型及限额 | 缺 capture 不借用前次记录。4 MiB 前缀仅在内存中核对引用，未开放大件交换 |

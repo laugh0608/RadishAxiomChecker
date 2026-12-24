@@ -67,7 +67,7 @@ func InspectInvocation(root string, ledger *resourcebudget.Ledger) (Verified, er
 }
 
 func verify(root string, ledger *resourcebudget.Ledger, invocation bool) (Verified, error) {
-	if err := verifyRoot(root); err != nil {
+	if err := verifyRoot(root, readBoundedDir); err != nil {
 		return Verified{}, err
 	}
 	absoluteRoot, err := filepath.Abs(root)
@@ -194,7 +194,32 @@ func (verified Verified) ReadArtifact(digest protocol.Digest) ([]byte, error) {
 	return data, nil
 }
 
-func verifyRoot(root string) error {
+// Return at most one entry beyond the allowed set. Callers decide whether
+// missing names are permitted and retain their own coverage diagnostics.
+func readBoundedDir(path string, expected int) ([]os.DirEntry, error) {
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	var entries []os.DirEntry
+	for len(entries) <= expected {
+		batch, err := dir.ReadDir(expected + 1 - len(entries))
+		entries = append(entries, batch...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			return nil, io.ErrNoProgress
+		}
+	}
+	return entries, nil
+}
+
+func verifyRoot(root string, list func(string, int) ([]os.DirEntry, error)) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return rejection.New(rejection.ArtifactMissing, "bundle root is unavailable")
@@ -202,14 +227,18 @@ func verifyRoot(root string) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return rejection.New(rejection.IsolationBoundaryViolation, "bundle root must be a non-symlink directory")
 	}
-	entries, err := os.ReadDir(root)
+	required := map[string]bool{"request.jcs": false, "manifest.jcs": false, "blobs": false}
+	entries, err := list(root, len(required))
 	if err != nil {
 		return rejection.New(rejection.ArtifactMissing, "bundle root cannot be enumerated")
 	}
-	required := map[string]bool{"request.jcs": false, "manifest.jcs": false, "blobs": false}
 	for _, entry := range entries {
-		if _, ok := required[entry.Name()]; !ok {
+		seen, ok := required[entry.Name()]
+		if !ok {
 			return rejection.New(rejection.ManifestCoverage, "bundle root contains an unlisted entry")
+		}
+		if seen {
+			return rejection.New(rejection.ManifestCoverage, "bundle root contains a duplicate entry")
 		}
 		required[entry.Name()] = true
 	}
@@ -221,7 +250,7 @@ func verifyRoot(root string) error {
 	if err := requireDirectory(filepath.Join(root, "blobs")); err != nil {
 		return err
 	}
-	blobNamespaces, err := os.ReadDir(filepath.Join(root, "blobs"))
+	blobNamespaces, err := list(filepath.Join(root, "blobs"), 1)
 	if err != nil {
 		return rejection.New(rejection.ArtifactMissing, "blob namespace cannot be enumerated")
 	}
