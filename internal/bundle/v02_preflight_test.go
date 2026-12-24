@@ -34,7 +34,7 @@ func TestV02PreflightOrder(t *testing.T) {
 		{"extra blobs", 3, 5, false, "blobs/sha256", rejection.ManifestCoverage, envelope + " sha256(3)", 5, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root, pins := preflightBundleV02(t, tc.artifact, tc.bundle, tc.missing)
+			root, pins := preflightBundleV02(t, tc.artifact, tc.bundle, 10000, tc.missing)
 			if tc.extra != "" {
 				for i := range 8 {
 					write(t, filepath.Join(root, tc.extra, fmt.Sprintf("%064x", i)), nil)
@@ -80,7 +80,7 @@ func TestV02PreflightOrder(t *testing.T) {
 }
 
 // Two sorted descriptors. The last one has two roles but one content digest.
-func preflightBundleV02(t *testing.T, artifact, bundle int, missing bool) (string, V02Pins) {
+func preflightBundleV02(t *testing.T, artifact, bundle, items int, missing bool) (string, V02Pins) {
 	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "blobs", "sha256")
@@ -100,19 +100,123 @@ func preflightBundleV02(t *testing.T, artifact, bundle int, missing bool) (strin
 		`{"assurance_policy":{"allowed_trust_categories":[],"proof_support":"certificate-required"},"bundle_manifest":"%s",`+
 			`"checker_profile":{"name":"keyed-finite-table-independent-check","version":"0.2"},"evidence":"sha256:%s","limits":[`+
 			`{"name":"artifact-bytes","unit":"byte","value":"%d"},{"name":"bundle-bytes","unit":"byte","value":"%d"},`+
-			`{"name":"collection-items","unit":"item","value":"10000"},{"name":"json-depth","unit":"level","value":"128"},`+
+			`{"name":"collection-items","unit":"item","value":"%d"},{"name":"json-depth","unit":"level","value":"128"},`+
 			`{"name":"semantic-steps","unit":"step","value":"1000000"},{"name":"wall-clock","unit":"millisecond","value":"5000"},`+
 			`{"name":"working-memory","unit":"byte","value":"67108864"}],"request_version":"0.2","source_binding":{"kind":"no-backend","scope":"simulation"}}`,
-		protocol.DomainDigest("axiom-independent-check-v0.2:manifest", manifest).String(), blobName, artifact, bundle))
+		protocol.DomainDigest("axiom-independent-check-v0.2:manifest", manifest).String(), blobName, artifact, bundle, items))
 	write(t, filepath.Join(root, "manifest.jcs"), manifest)
 	write(t, filepath.Join(root, "request.jcs"), request)
 	return root, V02Pins{Request: digestBytes(request)}
 }
 
+func TestV02CollectionBudgetAtActivation(t *testing.T) {
+	// Request: 7 members, 3 nested pairs, 7 limits with 3 members each.
+	// Manifest: 2 members, 2 elements with 5 members each, 3 role names.
+	const requestItems = 7 + 3*2 + 7*4
+	const allItems = requestItems + 2 + 2*6 + 3
+	for _, limit := range []int{1, allItems - 1, allItems} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			root, pins := preflightBundleV02(t, 3, 5, limit, false)
+			ledger := resourcebudget.New(nil)
+			in, err := InspectV02(root, pins, ledger)
+			if err != nil || len(in.Blobs) != 2 {
+				t.Fatalf("identity inspection: %v, %d blobs", err, len(in.Blobs))
+			}
+			before := ledger.Snapshot()
+			if before.CollectionItems != allItems || before.BundleBytes != 5 || before.DigestBlocks != 2 {
+				t.Fatalf("wrong pre-activation charges: %+v", before)
+			}
+			err = ledger.Activate()
+			if limit < allItems {
+				assertBundleCode(t, err, rejection.ResourceLimit)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if ledger.Snapshot() != before {
+				t.Fatal("activation must preserve all prior charges")
+			}
+			assertBundleCode(t, ledger.ChargeCollectionItems(1), rejection.ResourceLimit)
+		})
+	}
+}
+
+func TestV02EvidenceIdentityItemLimit(t *testing.T) {
+	// Exercise only envelope identity. The conclusion refs are opaque at
+	// this stage. The outer object, profile and refs key cost 13+2+1 items.
+	const prefix = `{"artifacts":[],"conclusion":{"refs":["x"`
+	const suffix = `]},"digest_algorithm":"sha-256","evidence_version":"0.2","executions":[],"format":"axiom-evidence",` +
+		`"obligation_profile":{"name":"keyed-finite-table-verification","version":"0.2"},` +
+		`"obligations":[],"producer":"test","subject":{},"tools":[],"trust":[],"uncovered":[]}`
+	for _, items := range []int{10000, 10001} {
+		t.Run(fmt.Sprint(items), func(t *testing.T) {
+			raw := []byte(prefix + strings.Repeat(`,"x"`, items-16-1) + suffix)
+			in := V02Inspection{EvidenceRaw: raw}
+			id, err := in.EvidenceIdentity()
+			if items == 10000 {
+				if err != nil || id != protocol.DomainDigest("axiom-evidence-v0.2:document", raw) {
+					t.Fatalf("wrong identity at the parser limit: %v, %v", id, err)
+				}
+			} else {
+				assertBundleCode(t, err, rejection.ResourceLimit)
+				if id != (protocol.Digest{}) {
+					t.Fatal("unexpected document identity beyond the parser limit")
+				}
+			}
+		})
+	}
+}
+
+func TestV02EvidenceReadBoundary(t *testing.T) {
+	// The first descriptor is Evidence (declared 2), the second a 3-byte
+	// stream. Only Evidence may be measured up to the per-artifact cap.
+	for _, tc := range []struct {
+		name, evidence string
+		calls, bytes   int
+		blocks         uint64
+	}{
+		{"exact declaration", "{}", 2, 5, 2},
+		{"measurable mismatch", "[0]", 2, 6, 2},
+		{"over measurement cap", "true", 1, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, pins := preflightBundleV02(t, 3, 5, 10000, false)
+			dir := filepath.Join(root, "blobs", "sha256")
+			write(t, filepath.Join(dir, blobName), []byte(tc.evidence))
+			var calls, returned int
+			reader := v02Reader{list: readBoundedDir, read: func(path string, limit uint64) ([]byte, uint64, error) {
+				raw, size, err := readRegular(path, limit)
+				if filepath.Dir(path) == dir {
+					calls++
+					returned += len(raw)
+				}
+				return raw, size, err
+			}}
+			ledger := resourcebudget.New(nil)
+			in, err := reader.inspect(root, pins, ledger)
+			if len(tc.evidence) > 3 {
+				assertBundleCode(t, err, rejection.LengthMismatch)
+			} else if err != nil || string(in.EvidenceRaw) != tc.evidence {
+				t.Fatalf("measured Evidence %q, error %v", in.EvidenceRaw, err)
+			} else if len(tc.evidence) == 2 {
+				if len(in.Findings) != 0 || len(in.Blobs) != 2 {
+					t.Fatal("intact bundle must remain available")
+				}
+			} else if len(in.Findings) != 2 || in.Findings[0].Code != rejection.LengthMismatch ||
+				in.Findings[1].Code != rejection.DigestMismatch || len(in.Blobs) != 1 {
+				t.Fatalf("wrong measured findings: %v", in.Findings)
+			}
+			got := ledger.Snapshot()
+			if calls != tc.calls || returned != tc.bytes || got.BundleBytes != 5 || got.DigestBlocks != tc.blocks {
+				t.Fatalf("%d calls, %d bytes, charges %+v", calls, returned, got)
+			}
+		})
+	}
+}
+
 func TestV02DirectoryConflictsBeforeBlobReads(t *testing.T) {
 	for _, name := range []string{"duplicate root", "duplicate sha256", "directory", "symlink"} {
 		t.Run(name, func(t *testing.T) {
-			root, pins := preflightBundleV02(t, 3, 5, true)
+			root, pins := preflightBundleV02(t, 3, 5, 10000, true)
 			dir := filepath.Join(root, "blobs", "sha256")
 			last := filepath.Join(dir, digestBytes([]byte("abc")).BlobName())
 			want := rejection.ManifestCoverage

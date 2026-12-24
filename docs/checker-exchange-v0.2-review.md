@@ -91,7 +91,24 @@ radishaxiom-independent-checker-go check-v0.2 \
 | 等长错件 | 按每件实长向上取整至 64 KiB 块计费，再报摘要错误 |
 | Evidence 实长超过声明 | 在单件上限内仍取实际身份，按实长计块并报告长度错误。返回字节可能超过声明总额 |
 
-构造[回执](../internal/checkresult/v02.go)时还会从内存重算 Evidence 摘要。摘要块不能代表所有散列或实际 I/O。集合项和语义步数沿用身份建立期间先累计、激活账本时执行请求限额的规则。104 件合成包将 `collection-items` 调到 103 或 104，均已读取 104 件并在复核时报告 `incomplete`。这些观测不授权扩容或改变回执资格。
+构造[回执](../internal/checkresult/v02.go)时还会从内存重算 Evidence 摘要。摘要块不能代表所有散列或实际 I/O。集合项和语义步数沿用身份建立期间先累计、激活账本时执行请求限额的规则。
+
+<a id="receipt"></a>
+
+## 集合项与回执资格
+
+2026-12-24，从 `b2f7f8b` 接续。请求与清单分别受单文档解析硬限保护。每个对象成员、数组元素计一项。另按请求的 `collection-items` 累计挂接到账本的工作。激活前已超限时仍保留累计值，激活时才报告。Evidence 身份及部分来源材料单独解析，账本没有计入全部解析工作。
+
+| 已取得的事实 | 当前行为 |
+| --- | --- |
+| 清单列出 Evidence，目录缺该文件 | 保留预期摘要、缺件检查和实际缺件清单。若还存在确定矛盾则拒绝优先 |
+| Evidence 在场且可测，确有格式错误，同时累计预算耗尽 | [命令行回归](../internal/checkercli/exchange_v02_test.go)核对实测摘要与不可用文档身份。拒绝仍优先，同时保留 `state-support / incomplete / source-unavailable` |
+| Evidence 在场但超过可测单件上限 | 读取器立即返回 `length-mismatch`，不再读取后件。调用失败，stdout 为空。普通错长原件仍保留诊断并继续检查 |
+| Evidence 实长与声明不同但可测 | 保留实测身份。设整批声明 S、Evidence 声明 e、有效单件上限 A，固定目录中原件成功返回量最多为 S−e+A，当前可达 9 MiB。该数值不含请求、清单或系统预读 |
+
+[读取测试](../internal/bundle/v02_preflight_test.go)覆盖累计额度恰限与超一、单文档 10,000 与 10,001 项，以及实长恰限与不可测的差别。主仓的 104 件重试样本累计 777 项后激活，预算 103 与 104 时均读完原件再报告不足。只有后者能通过主仓整包件数检查。当前未改变准入、账本激活时机或容量。
+
+**模拟调用兼容变化。** 单文档解析因硬限停止时，不再以 `invalid-json` 拒绝。若 `EvidenceIdentity` 因此无法建立文档身份，`check-v0.2` 退出 1，stderr 报 `resource-limit`，stdout 为空。若已有身份而 `VerifySource` 因此停止，退出 0，回执保留 `state-support / incomplete / source-unavailable` 和已取得的检查。与累计不足并存时同一检查只记一次，已有确定拒绝优先。调用方仍须独立核对输入，整包中可见的矛盾不会因收到回执而消失。v0.1 与已发布载荷不变。
 
 ## 本机合成语义验收
 

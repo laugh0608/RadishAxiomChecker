@@ -180,6 +180,12 @@ func (out *V02Inspection) readBlobs(root string, ledger *resourcebudget.Ledger, 
 		raw, length, err := reader.read(filepath.Join(dir, name), cap)
 		if err != nil {
 			if code, ok := rejection.CodeOf(err); ok && code == rejection.ResourceLimit {
+				// Present but unmeasurable Evidence has neither a measured
+				// identity nor the missing-file exception. Later blobs cannot
+				// make a companion possible.
+				if pin == out.Request.Evidence {
+					return rejection.New(rejection.LengthMismatch, "Evidence cannot be measured under its byte limit")
+				}
 				out.Findings = append(out.Findings, V02Finding{Code: rejection.LengthMismatch, Artifact: &pin})
 				continue
 			}
