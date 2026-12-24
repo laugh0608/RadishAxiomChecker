@@ -45,6 +45,18 @@ radishaxiom-independent-checker-go check-v0.2 \
 
 只凭 65,536 字节的同一 stderr 原件无法分辨读到了 65,537 还是 65,538 字节。两种计数都能满足通用模拟约束。[中止复核](../internal/bundle/v02_history.go)对这类输出归因仍报告 `incomplete / source-unavailable`。独立核实求解中止仍限既有 deadline 条件。真实来源与容量另审。
 
+<a id="stdout"></a>
+
+## stdout 交付与完成响应
+
+2026-12-24，接续 `7aad279`。单件交换上限 1 MiB 与求解输出上限 4 MiB 分开核对。[独立用例](../internal/bundle/v02_output_test.go)覆盖 1 MiB 的普通 deadline 前缀、错误的首发或后发超限声明，以及完成响应的双流绑定。
+
+- 中止时，capture 已声明 `stdout-limit` 但只登记 1 MiB 时，即便缺原件或 observation，仍按 `invalid-state-support` 拒绝。若只有 observation 能显示第二个事件或少报的计数，缺它就保留不足。缺 capture 时不能从孤立的 observation 推断首因。
+- 完成时，[来源检查](../internal/bundle/v02_source.go)沿执行的唯一 response 输出核对请求、两条完整流及各自的 `raw-stream / 0.1` 描述符。长度须与已登记字节数的规范十进制字符串一致。登记 6 字节却声明 `5` 或 `06`，即使缺流、observation 或 capture 也按 `source-binding-mismatch` 拒绝，并列出缺件。
+- 只有拿到 capture 才比较响应与本次捕获的两个流摘要。缺 response 时保留缺件，禁止用其他尝试的同内容流补造响应。通过这些局部检查不提供求解状态支持。完整路径仍须核对实际字节与历史。
+
+整件 4 MiB 前缀仍超候选交换预算。不能由传输拒收推断求解超限，也不能把前缀当成完整响应或已验证的中止原因。
+
 ## 本机合成语义验收
 
 | 本仓实现提交 | 验收结果 |

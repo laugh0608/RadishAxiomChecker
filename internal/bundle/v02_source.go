@@ -164,8 +164,16 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 		return "", err
 	}
 	raw, err := in.artifact(inv, row.Provenance, "axiom-evidence-backend-capture", "0.1")
-	if err != nil || raw == nil {
+	if err != nil {
 		return "", err
+	}
+	if raw == nil {
+		// The execution still binds a completed response, but without
+		// the capture neither its stream ownership nor status is known.
+		if run.Result.Kind == "completed" {
+			return "", in.verifySolveResponse(inv, run, row.Request, nil)
+		}
+		return "", nil
 	}
 	var capture solveSourceV02
 	if err := decodeCanonical(raw, &capture); err != nil {
@@ -220,30 +228,12 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	switch capture.Terminal.Kind {
 	case "completed":
 		status := capture.Terminal.Status
-		if !slices.Contains([]string{"sat", "unsat", "unknown"}, status) || capture.Terminal.Code != "" || len(run.Outputs) != 1 ||
+		if !slices.Contains([]string{"sat", "unsat", "unknown"}, status) || capture.Terminal.Code != "" ||
 			capture.Stdout.Kind != "complete" || capture.Stderr.Kind != "complete" {
 			return "", sourceMismatch("invalid completed solve terminal")
 		}
-		raw, err := in.artifact(inv, output(run, "response"), "axiom-p4-solver-response-observation", "0.1")
-		if err != nil {
+		if err := in.verifySolveResponse(inv, run, row.Request, &capture); err != nil {
 			return "", err
-		}
-		if raw != nil {
-			var response struct {
-				Format, Version, Request string
-				OuterTermination         string `json:"outer_termination"`
-				Exit                     json.RawMessage
-				Stdout, Stderr           responseStreamV02
-			}
-			if err := decodeCanonical(raw, &response); err != nil {
-				return "", err
-			}
-			if response.Format != "axiom-p4-solver-response-observation" || response.Version != "0.1" ||
-				response.Request != row.Request || response.OuterTermination != "none" ||
-				!response.Stdout.Complete || !response.Stderr.Complete ||
-				response.Stdout.Digest != capture.Stdout.pin() || response.Stderr.Digest != capture.Stderr.pin() {
-				return "", sourceMismatch("response input or captured streams differ")
-			}
 		}
 		return status, nil
 	case "interrupted":
@@ -260,6 +250,42 @@ type responseStreamV02 struct {
 	Length   string `json:"byte_length"`
 	Complete bool
 	Digest   string `json:"raw_digest"`
+}
+
+// The inventory has already matched each descriptor to the manifest. Compare
+// its canonical decimal length even if the raw stream was not delivered.
+func (s responseStreamV02) matchesDescriptor(inv evidenceInventory, limit uint64) bool {
+	desc, ok := inv.artifacts[s.Digest]
+	return ok && s.Complete && desc.Format == "raw-stream" && desc.FormatVersion == "0.1" &&
+		desc.ByteLength <= limit && s.Length == strconv.FormatUint(desc.ByteLength, 10)
+}
+
+func (in V02Inspection) verifySolveResponse(inv evidenceInventory, run executionV02, request string, capture *solveSourceV02) error {
+	if len(run.Outputs) != 1 {
+		return sourceMismatch("wrong completed solve outputs")
+	}
+	raw, err := in.artifact(inv, output(run, "response"), "axiom-p4-solver-response-observation", "0.1")
+	if err != nil || raw == nil {
+		return err
+	}
+	var response struct {
+		Format, Version, Request string
+		OuterTermination         string `json:"outer_termination"`
+		Exit                     json.RawMessage
+		Stdout, Stderr           responseStreamV02
+	}
+	if err := decodeCanonical(raw, &response); err != nil {
+		return err
+	}
+	if response.Format != "axiom-p4-solver-response-observation" || response.Version != "0.1" ||
+		response.Request != request || response.OuterTermination != "none" ||
+		!response.Stdout.matchesDescriptor(inv, solveStdoutLimit) || !response.Stderr.matchesDescriptor(inv, solveStderrLimit) {
+		return sourceMismatch("response input or stream descriptor differs")
+	}
+	if capture != nil && (response.Stdout.Digest != capture.Stdout.pin() || response.Stderr.Digest != capture.Stderr.pin()) {
+		return sourceMismatch("response differs from captured streams")
+	}
+	return nil
 }
 
 type solverRequestV02 struct {

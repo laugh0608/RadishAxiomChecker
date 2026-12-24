@@ -17,6 +17,7 @@ func TestV02OutputBeforeMissing(t *testing.T) {
 		mismatch = "source-binding-mismatch"
 	)
 	limit := solveFailureV02{"stderr-limit", "5999"}
+	stdoutLimit := solveFailureV02{"stdout-limit", "6000"}
 	deadline := solveFailureV02{"deadline", "6000"}
 	atDeadline := solveFailureV02{"stderr-limit", "6000"}
 	for _, tc := range []outputCaseV02{
@@ -51,10 +52,13 @@ func TestV02OutputBeforeMissing(t *testing.T) {
 		{"missing response complete", "response", "complete", 0, "", "0", []solveFailureV02{}, ""},
 		{"missing response prefix", "response", "prefix", 0, "", "0", []solveFailureV02{}, mismatch},
 		{"stdout limit cannot use stderr", "observation", "prefix", 65536, "stdout-limit", "65537", nil, invalid},
+		{"stdout prefix at exchange cap", "both", "stdout-prefix", 1 << 20, "stdout-limit", "4194305", nil, invalid},
+		{"short secondary stdout limit", "", "stdout-prefix", 1 << 20, "deadline", "4194305", []solveFailureV02{deadline, stdoutLimit}, invalid},
+		{"secondary stdout needs observation", "observation", "stdout-prefix", 1 << 20, "deadline", "4194305", []solveFailureV02{deadline, stdoutLimit}, ""},
 		{"incomplete below limit", "stderr", "prefix", 1, "deadline", "2", []solveFailureV02{deadline}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			in, inv, batch, row, run, wantStatus := tc.fixture(t)
+			in, inv, batch, row, run, wantStatus := tc.fixture(t, "")
 			if want, ok := map[string]int{"": 0, "stderr": 1, "observation": 1, "response": 1, "both": 2}[tc.missing]; !ok || len(in.Missing) != want {
 				t.Fatalf("incorrect missing files for %q: %v", tc.missing, in.Missing)
 			}
@@ -76,6 +80,44 @@ func TestV02OutputBeforeMissing(t *testing.T) {
 	}
 }
 
+// The execution binds the response even when the capture is withheld.
+// Only a present capture lets us compare its stream pins with the response.
+func TestV02CompletedResponseDeclarations(t *testing.T) {
+	for _, missing := range []string{"", "stdout", "stderr", "observation", "capture", "response"} {
+		label := "all-present"
+		if missing != "" {
+			label = "missing-" + missing
+		}
+		for _, change := range []string{"valid", "short", "leading-zero", "stderr-length", "wrong-type", "wrong-request", "incomplete", "same-length-other-pin"} {
+			t.Run(label+"/"+change, func(t *testing.T) {
+				tc := outputCaseV02{missing: missing, streamCase: "complete", observed: "0", failures: []solveFailureV02{}}
+				in, inv, batch, row, run, _ := tc.fixture(t, change)
+				var want rejection.Code
+				if change != "valid" && missing != "response" && !(change == "same-length-other-pin" && missing == "capture") {
+					want = "source-binding-mismatch"
+				}
+				before := slices.Clone(in.Missing)
+				if (missing == "" && len(before) != 0) || (missing != "" && len(before) != 1) {
+					t.Fatalf("unexpected missing files: %v", before)
+				}
+				status, err := in.verifySolve(inv, batch, row, run)
+				if code, _ := rejection.CodeOf(err); code != want || (err == nil) != (want == "") {
+					t.Fatalf("source check %q, %v, want %q", status, err, want)
+				}
+				if missing == "capture" && status != "" {
+					t.Fatal("inferred solver status without a capture")
+				}
+				if missing != "capture" && err == nil && status != "unsat" {
+					t.Fatal("lost the declared status of a consistent capture")
+				}
+				if !slices.Equal(in.Missing, before) {
+					t.Fatal("lost missing pins")
+				}
+			})
+		}
+	}
+}
+
 type outputCaseV02 struct {
 	name, missing, streamCase string
 	retained                  int
@@ -84,7 +126,7 @@ type outputCaseV02 struct {
 	want                      rejection.Code
 }
 
-func (tc outputCaseV02) fixture(t *testing.T) (V02Inspection, evidenceInventory, batchV02, batchEntryV02, executionV02, string) {
+func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspection, evidenceInventory, batchV02, batchEntryV02, executionV02, string) {
 	t.Helper()
 	type record = map[string]any
 	in := V02Inspection{Blobs: map[protocol.Digest][]byte{}}
@@ -154,6 +196,11 @@ func (tc outputCaseV02) fixture(t *testing.T) (V02Inspection, evidenceInventory,
 		"exit": record{"kind": "unavailable"}, "failures": failures, "scheduled": true, "started": true,
 		"stdin": record{"kind": "complete", "artifact": query}, "stdout": stdout, "stderr": stderr, "stdout_observed": "0", "stderr_observed": tc.observed,
 	}
+	if tc.streamCase == "stdout-prefix" {
+		stdout, stderr = stderr, stdout
+		obs["stdout"], obs["stderr"] = stdout, stderr
+		obs["stdout_observed"], obs["stderr_observed"] = tc.observed, "0"
+	}
 	if tc.streamCase == "other-call" {
 		obs["invocation"] = digestBytes([]byte("prior")).String()
 	}
@@ -168,18 +215,39 @@ func (tc outputCaseV02) fixture(t *testing.T) (V02Inspection, evidenceInventory,
 	run := executionV02{Mode: solveMode, Result: terminalV02{Kind: "interrupted", Code: tc.code},
 		Inputs: []struct{ Role, Artifact string }{{"canonical-ir", ""}, {"layout", layout}, {"obligation-set", ""}, {"query", query}, {"request", request}, {"symbols", symbols}}}
 	terminal := record{"kind": "interrupted", "code": tc.code}
-	if tc.missing == "response" {
+	if tc.code == "" {
 		wantStatus = "unsat"
 		run.Result = terminalV02{Kind: "completed"}
 		terminal = record{"kind": "completed", "status": wantStatus}
-		stdout["kind"], stdout["artifact"] = "complete", add([]byte("unsat\n"), "raw-stream", "0.1", false)
+		stdout["kind"], stdout["artifact"] = "complete", add([]byte("unsat\n"), "raw-stream", "0.1", tc.missing == "stdout")
 		obs["elapsed_ms"], obs["stdout_observed"], obs["exit"] = "1", "6", record{"kind": "exited", "code": "0"}
-		response := add(encodeV02(record{
+		reply := record{
 			"format": "axiom-p4-solver-response-observation", "version": "0.1", "request": request,
 			"exit": obs["exit"], "outer_termination": "none",
 			"stdout": record{"complete": true, "raw_digest": stdout["artifact"], "byte_length": "6"},
 			"stderr": record{"complete": true, "raw_digest": stderr["artifact"], "byte_length": "0"},
-		}), "axiom-p4-solver-response-observation", "0.1", true)
+		}
+		out := reply["stdout"].(record)
+		switch responseChange {
+		case "", "valid":
+		case "short":
+			out["byte_length"] = "5"
+		case "leading-zero":
+			out["byte_length"] = "06"
+		case "stderr-length":
+			reply["stderr"].(record)["byte_length"] = "1"
+		case "wrong-type":
+			out["raw_digest"] = add([]byte("source"), "captured-source", "0.1", false)
+		case "wrong-request":
+			reply["request"] = query
+		case "incomplete":
+			out["complete"] = false
+		case "same-length-other-pin":
+			out["raw_digest"] = add([]byte("other\n"), "raw-stream", "0.1", false)
+		default:
+			t.Fatalf("unexpected response change %q", responseChange)
+		}
+		response := add(encodeV02(reply), "axiom-p4-solver-response-observation", "0.1", tc.missing == "response")
 		run.Outputs = []struct{ Role, Artifact string }{{"response", response}}
 	}
 	observation := add(encodeV02(obs), "axiom-evidence-capture-observation", "0.1", tc.missing == "observation" || tc.missing == "both")
@@ -188,7 +256,7 @@ func (tc outputCaseV02) fixture(t *testing.T) (V02Inspection, evidenceInventory,
 		"format": "axiom-evidence-backend-capture", "version": "0.1", "scope": "simulation", "invocation": invocation, "request": request,
 		"launch": launch, "proof_policy": batch.ProofPolicy, "observation": observation, "stdout": stdout, "stderr": stderr,
 		"terminal": terminal,
-	}), "axiom-evidence-backend-capture", "0.1", false)
+	}), "axiom-evidence-backend-capture", "0.1", tc.missing == "capture")
 	row := batchEntryV02{Provenance: capture, Request: request, Invocation: invocation}
 	run.Provenance = capture
 	return in, inv, batch, row, run, wantStatus

@@ -38,7 +38,7 @@ v0.1 的历史能力盘点以 `f960603` 为基线。v0.2 通过独立的 `check-
 | --- | --- | --- |
 | 交换与来源 | 包外 request / contract / batch pin，预期与实测 Evidence 摘要，缺件回执，来源与历史运行信任的限定核对 | 产品 consumer、真实来源和本切片外的中止原因 |
 | [查询发送中止](../checker-exchange-v0.2-review.md#stdin) | 按本次查询核对完整、短前缀、实测空前缀与 EOF 未确认，区分缺件与错件。仅合成 `deadline` 可按既有规则核对超时 | 短前缀不支持正常响应。真实捕获、其他求解中止的独立归因待审 |
-| [输出中止](../checker-exchange-v0.2-review.md#stderr) | 合成 stderr 按可见的流声明、计数和事件拒绝矛盾，同时列缺件。缺观察时仍核对捕获声明 | 只核对声明一致性。真实前缀、读取量及首因待取证，现有交换上限容不下 4 MiB stdout |
+| [输出中止](../checker-exchange-v0.2-review.md#stderr)与[完成响应](../checker-exchange-v0.2-review.md#stdout) | 按可见声明、计数和事件拒绝矛盾并列缺件。缺 capture 时仍核对执行直接绑定的响应与流描述符 | 只核对声明一致性。真实前缀、读取量及首因待取证。交换仍限单件 1 MiB、合计 8 MiB，容不下完整 4 MiB stdout 前缀 |
 | P1 / P2 与 S1–S3 | 公开标量片段的严格 IR，13 项核心义务重建。三候选各四项结构、空效果和两字段来源支持 | 一般 IR 构造、rejected-ir 确定性失败重演、公共迁移 |
 | P4-A / B | 原始 SAT 模型到规范 world 与 Text 类，绑定世界上的 guarantee、row-coverage、数值范围、节点总性和键基数；完整包错绑和同目标冲突拒绝 | 完整 SMT 公式等价性、一般 IR 与输入拒绝的逐字段见证 |
 | 回执与预算 | 十个原生交接包为 7 个 `accepted-with-trust`、2 个 `rejected`、1 个 `incomplete`。预算充足时 `model-invalid` 完成核对。逐义务支持、消费策略、合法 IR 结论与三类结构化中止已复核 | 通用证书、一般 IR 与来源、产品资格和无后端接受路径 |
