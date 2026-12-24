@@ -57,6 +57,21 @@ radishaxiom-independent-checker-go check-v0.2 \
 
 整件 4 MiB 前缀仍超候选交换预算。不能由传输拒收推断求解超限，也不能把前缀当成完整响应或已验证的中止原因。
 
+<a id="ownership"></a>
+
+## 重试时的 stdout 归属
+
+2026-12-24，从 `56ff3fe` 接续。[批次复核](../internal/bundle/v02_source.go)对每个 solve 先核对有序执行、唯一 invocation、请求及 provenance。沿本次 capture 的 stdout 引用查流描述符，再比对同次 observation。以下只适用于现有 v0.2 模拟材料。
+
+| 本批可见的事实 | 判定 |
+| --- | --- |
+| 两次调用的请求相同，stdout 摘要相同 | 允许复用原字节，仍逐次核对流、观察量和中止事实。若同一流又用作 stderr，须同时满足 64 KiB 上限。超出按 `invalid-state-support` 拒绝 |
+| 两个不同 invocation 指向同一 capture，或两个已绑定的 capture 指向同一 observation | 两类记录各自在正文中绑定唯一 invocation。即使缺共享文件也能确定冲突，按 `source-binding-mismatch` 拒绝，仍列缺件 |
+| 重试缺 capture | 保留缺件，不能凭前次流摘要或游离 observation 认定重试输出。若中止执行直接声明 response，单凭执行记录即拒绝 |
+| 重试把 stdout 同时用作启动策略 | `raw-stream` 不满足 `execution-policy` 的格式要求，即使没有流正文仍拒绝 |
+
+[独立测试](../internal/bundle/v02_output_test.go)中，23 个归属子例含 5 个直接在内存中核对 4 MiB 前缀的用例。这些只测试来源检查，不提供真实读取、首因或跨仓传输证据。缺件时未发现冲突也不产生状态支持。实际交换继续先按 1 MiB / 8 MiB 及请求中更严的限制检查声明总量。
+
 ## 本机合成语义验收
 
 | 本仓实现提交 | 验收结果 |

@@ -71,6 +71,7 @@ func (in V02Inspection) verifyBatch(inv evidenceInventory, ids []string) ([]prot
 		return nil, err
 	}
 	seen := map[string]bool{}
+	solveRecords := map[string]bool{}
 	var interruptions []protocol.Digest
 	var solveStatus string
 	for i, row := range batch.Executions {
@@ -91,7 +92,7 @@ func (in V02Inspection) verifyBatch(inv evidenceInventory, ids []string) ([]prot
 			if row.Upstream.Kind != "none" || row.Upstream.Execution != "" || solveStatus == "sat" {
 				return nil, sourceMismatch("solve upstream or preceding SAT replay differs")
 			}
-			status, err := in.verifySolve(inv, batch, row, run)
+			status, err := in.verifySolve(inv, batch, row, run, solveRecords)
 			if err != nil {
 				return nil, err
 			}
@@ -147,7 +148,22 @@ func (in V02Inspection) artifact(inv evidenceInventory, pin, format, version str
 	return in.Blobs[a.ContentDigest], nil
 }
 
-func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02) (string, error) {
+// Captures and observations each name one invocation. Two distinct calls
+// cannot share either pin, even if the record is missing. Request and stream
+// bytes carry no such constraint and are checked separately for every use.
+func (in V02Inspection) solveRecord(inv evidenceInventory, seen map[string]bool, pin, format string) ([]byte, error) {
+	raw, err := in.artifact(inv, pin, format, "0.1")
+	if err != nil {
+		return nil, err
+	}
+	if seen[pin] {
+		return nil, sourceMismatch("solve capture or observation reused across invocations")
+	}
+	seen[pin] = true
+	return raw, nil
+}
+
+func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02, records map[string]bool) (string, error) {
 	for role, version := range map[string][2]string{
 		"query":   {"axiom-smtlib2-qf-uflia-query0.3", "0.3"},
 		"request": {"axiom-p4-solver-request", "0.2"}, "symbols": {"axiom-p4-query-symbols", "0.1"},
@@ -163,7 +179,10 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	if err := in.verifySolverRequest(inv, batch, row, run); err != nil {
 		return "", err
 	}
-	raw, err := in.artifact(inv, row.Provenance, "axiom-evidence-backend-capture", "0.1")
+	if run.Result.Kind == "interrupted" && len(run.Outputs) != 0 {
+		return "", sourceMismatch("interrupted solve has execution outputs")
+	}
+	raw, err := in.solveRecord(inv, records, row.Provenance, "axiom-evidence-backend-capture")
 	if err != nil {
 		return "", err
 	}
@@ -201,7 +220,7 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	if err := in.checkStream(inv, capture.Stderr, solveStderrLimit, capture.Terminal.Code == "stderr-limit"); err != nil {
 		return "", err
 	}
-	raw, err = in.artifact(inv, capture.Observation, "axiom-evidence-capture-observation", "0.1")
+	raw, err = in.solveRecord(inv, records, capture.Observation, "axiom-evidence-capture-observation")
 	if err != nil {
 		return "", err
 	}
@@ -237,7 +256,7 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 		}
 		return status, nil
 	case "interrupted":
-		if capture.Terminal.Code == "" || capture.Terminal.Status != "" || len(run.Outputs) != 0 {
+		if capture.Terminal.Code == "" || capture.Terminal.Status != "" {
 			return "", sourceMismatch("invalid interrupted solve terminal")
 		}
 		return "interrupted", nil

@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"slices"
+	"strconv"
 	"testing"
 
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
@@ -63,7 +64,7 @@ func TestV02OutputBeforeMissing(t *testing.T) {
 				t.Fatalf("incorrect missing files for %q: %v", tc.missing, in.Missing)
 			}
 			missing := slices.Clone(in.Missing)
-			status, err := in.verifySolve(inv, batch, row, run)
+			status, err := in.verifySolve(inv, batch, row, run, map[string]bool{})
 			if code, _ := rejection.CodeOf(err); code != tc.want || (err == nil) != (tc.want == "") || (err == nil && status != wantStatus) {
 				t.Fatalf("source check %q, %v, want %q", status, err, tc.want)
 			}
@@ -100,7 +101,7 @@ func TestV02CompletedResponseDeclarations(t *testing.T) {
 				if (missing == "" && len(before) != 0) || (missing != "" && len(before) != 1) {
 					t.Fatalf("unexpected missing files: %v", before)
 				}
-				status, err := in.verifySolve(inv, batch, row, run)
+				status, err := in.verifySolve(inv, batch, row, run, map[string]bool{})
 				if code, _ := rejection.CodeOf(err); code != want || (err == nil) != (want == "") {
 					t.Fatalf("source check %q, %v, want %q", status, err, want)
 				}
@@ -152,13 +153,16 @@ func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspect
 		launch[role] = add([]byte(role), format, "0.1", false)
 	}
 	query := add([]byte("abcd"), "axiom-smtlib2-qf-uflia-query0.3", "0.3", false)
+	inv.subject = subjectV02{Kind: "axiom-ir", IR: add([]byte("ir"), "axiom-ir", "0.2", false), Document: digestBytes([]byte("document")).String()}
+	set := add([]byte("obligations"), "axiom-obligation-set", "0.2", false)
+	target := digestBytes([]byte("target")).String()
 	layout := add([]byte("layout"), "axiom-p4-input-layout", "0.1", false)
 	symbols := add([]byte("symbols"), "axiom-p4-query-symbols", "0.1", false)
 	request := add(encodeV02(record{
 		"format": "axiom-p4-solver-request", "version": "0.2", "adapter": record{}, "limits": record{}, "tool": record{},
 		"protocol_rules": "rules", "profile": "profile", "layout": layout, "symbols": symbols,
-		"binding": record{"generator_source": add([]byte("generator"), "generator-source", "0.1", false), "ir_artifact": "", "ir_document_digest": "",
-			"obligation": "", "obligation_set_artifact": "", "semantics_digest": "semantics"},
+		"binding": record{"generator_source": add([]byte("generator"), "generator-source", "0.1", false), "ir_artifact": inv.subject.IR, "ir_document_digest": inv.subject.Document,
+			"obligation": target, "obligation_set_artifact": set, "semantics_digest": "semantics"},
 		"query": record{"raw_digest": query, "byte_length": "4", "artifact_type": "axiom-smtlib2-qf-uflia-query0.3", "dialect": "dialect",
 			"encoding_profile": "profile", "query_rules": add([]byte("rules"), "evidence-rule", "0.1", false)},
 	}), "axiom-p4-solver-request", "0.2", false)
@@ -212,8 +216,8 @@ func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspect
 		obs["stderr"] = record{"kind": "prefix", "artifact": other}
 	}
 	wantStatus := "interrupted"
-	run := executionV02{Mode: solveMode, Result: terminalV02{Kind: "interrupted", Code: tc.code},
-		Inputs: []struct{ Role, Artifact string }{{"canonical-ir", ""}, {"layout", layout}, {"obligation-set", ""}, {"query", query}, {"request", request}, {"symbols", symbols}}}
+	run := executionV02{Mode: solveMode, Obligation: target, Result: terminalV02{Kind: "interrupted", Code: tc.code},
+		Inputs: []struct{ Role, Artifact string }{{"canonical-ir", inv.subject.IR}, {"layout", layout}, {"obligation-set", set}, {"query", query}, {"request", request}, {"symbols", symbols}}}
 	terminal := record{"kind": "interrupted", "code": tc.code}
 	if tc.code == "" {
 		wantStatus = "unsat"
@@ -251,7 +255,7 @@ func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspect
 		run.Outputs = []struct{ Role, Artifact string }{{"response", response}}
 	}
 	observation := add(encodeV02(obs), "axiom-evidence-capture-observation", "0.1", tc.missing == "observation" || tc.missing == "both")
-	batch := batchV02{ProofPolicy: "attestation-allowed"}
+	batch := batchV02{ProofPolicy: "attestation-allowed", ObligationSet: set}
 	capture := add(encodeV02(record{
 		"format": "axiom-evidence-backend-capture", "version": "0.1", "scope": "simulation", "invocation": invocation, "request": request,
 		"launch": launch, "proof_policy": batch.ProofPolicy, "observation": observation, "stdout": stdout, "stderr": stderr,
@@ -260,4 +264,138 @@ func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspect
 	row := batchEntryV02{Provenance: capture, Request: request, Invocation: invocation}
 	run.Provenance = capture
 	return in, inv, batch, row, run, wantStatus
+}
+
+// Exercise verifyBatch after Evidence inventory. Two retries may use one
+// request and one byte stream, but their invocation-bound records differ.
+func TestV02StdoutOwnership(t *testing.T) {
+	const mismatch = "source-binding-mismatch"
+	const capBytes = 1 << 20
+	for _, tc := range []struct {
+		name, reuse, missing string
+		size                 int
+		want                 rejection.Code
+	}{
+		{"shared stdout", "", "", capBytes, ""},
+		{"shared missing stdout", "", "stdout", capBytes, ""},
+		{"missing second observation", "", "observation", capBytes, ""},
+		{"missing second capture", "", "capture", capBytes, ""},
+		{"prior capture", "capture", "", capBytes, mismatch},
+		{"prior missing capture", "capture", "capture", capBytes, mismatch},
+		{"prior observation", "observation", "", capBytes, mismatch},
+		{"prior missing observation", "observation", "observation", capBytes, mismatch},
+		{"unreachable observation", "observation", "capture", capBytes, ""},
+		{"interrupted output", "response", "", capBytes, mismatch},
+		{"interrupted output missing capture", "response", "capture", capBytes, mismatch},
+		{"stderr at cap", "stderr", "", 65536, ""},
+		{"missing stderr at cap", "stderr", "stdout", 65536, ""},
+		{"stderr over cap", "stderr", "", 65537, rejection.InvalidStateSupport},
+		{"stderr over cap missing stream", "stderr", "stdout", capBytes, rejection.InvalidStateSupport},
+		{"stderr over cap missing observation", "stderr", "observation", capBytes, rejection.InvalidStateSupport},
+		{"unreachable stderr", "stderr", "capture", capBytes, ""},
+		{"missing stream is not policy", "policy", "stdout", capBytes, mismatch},
+		// Source checks in memory only. The exchange cannot deliver a 4 MiB artifact.
+		{"full prefix shared", "", "", 4 << 20, ""},
+		{"full prefix missing capture", "", "capture", 4 << 20, ""},
+		{"full prefix borrowed observation", "observation", "stdout", 4 << 20, mismatch},
+		{"full prefix borrowed capture", "capture", "capture", 4 << 20, mismatch},
+		{"full prefix cannot double as stderr", "stderr", "stdout", 4 << 20, rejection.InvalidStateSupport},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := outputCaseV02{streamCase: "stdout-prefix", retained: tc.size, observed: strconv.Itoa(tc.size),
+				code: "deadline", failures: []solveFailureV02{{"deadline", "6000"}}}
+			if tc.size == 4<<20 {
+				base.code, base.observed = "stdout-limit", "4194305"
+				base.failures = []solveFailureV02{{"stdout-limit", "5999"}, {"deadline", "6000"}}
+			}
+			in, inv, ids := base.retry(t, tc.reuse, tc.missing)
+			missing := slices.Clone(in.Missing)
+			if (tc.missing == "" && len(missing) != 0) || (tc.missing != "" && len(missing) != 1) {
+				t.Fatalf("unexpected missing pins %v", missing)
+			}
+			_, err := in.verifyBatch(inv, ids)
+			if code, _ := rejection.CodeOf(err); code != tc.want || (err == nil) != (tc.want == "") {
+				t.Fatalf("batch review %v, want %q", err, tc.want)
+			}
+			if !slices.Equal(in.Missing, missing) {
+				t.Fatal("lost missing pins")
+			}
+		})
+	}
+}
+
+func (tc outputCaseV02) retry(t *testing.T, reuse, missing string) (V02Inspection, evidenceInventory, []string) {
+	t.Helper()
+	type record = map[string]any
+	in, inv, batch, row, run, _ := tc.fixture(t, "")
+	read := func(pin string) record {
+		var obj record
+		if err := decodeCanonical(in.Blobs[inv.artifacts[pin].ContentDigest], &obj); err != nil {
+			t.Fatal(err)
+		}
+		return obj
+	}
+	put := func(obj record) string {
+		raw := encodeV02(obj)
+		if raw == nil {
+			t.Fatal("invalid retry record")
+		}
+		id := digestBytes(raw)
+		in.Blobs[id] = raw
+		inv.artifacts[id.String()] = protocol.Artifact{ContentDigest: id, Format: obj["format"].(string), FormatVersion: "0.1", ByteLength: uint64(len(raw))}
+		return id.String()
+	}
+	capture := read(row.Provenance)
+	observation := capture["observation"].(string)
+	obs := read(observation)
+	stream := capture["stdout"].(record)["artifact"].(string)
+	retry := run
+	call := digestBytes([]byte("retry")).String()
+	capture["invocation"], obs["invocation"] = call, call
+	switch reuse {
+	case "stderr":
+		capture["stderr"], obs["stderr"] = capture["stdout"], obs["stdout"]
+		obs["stderr_observed"] = obs["stdout_observed"]
+	case "policy":
+		capture["launch"].(record)["policy"] = stream
+	case "response":
+		retry.Outputs = []struct{ Role, Artifact string }{{"response", stream}}
+	case "", "observation", "capture":
+	default:
+		t.Fatal("unknown reuse")
+	}
+	if reuse != "capture" {
+		if reuse != "observation" {
+			observation = put(obs)
+			capture["observation"] = observation
+		}
+		retry.Provenance = put(capture)
+	}
+	if missing != "" {
+		pin := map[string]string{"capture": retry.Provenance, "observation": observation, "stdout": stream}[missing]
+		id := inv.artifacts[pin].ContentDigest
+		if in.Blobs[id] == nil {
+			t.Fatalf("invalid omission %q", missing)
+		}
+		delete(in.Blobs, id)
+		in.Missing = []protocol.Digest{id}
+	}
+	ids := []string{digestBytes([]byte("first execution")).String(), digestBytes([]byte("second execution")).String()}
+	inv.executions = map[string]executionV02{ids[0]: run, ids[1]: retry}
+	inv.hostTrust = map[string]bool{ids[0]: true, ids[1]: true}
+	entry := func(id, invocation, pin string) record {
+		return record{"execution": id, "invocation": invocation, "provenance": pin, "request": row.Request, "upstream": record{"kind": "none"}}
+	}
+	raw := encodeV02(record{
+		"format": "axiom-evidence-backend-batch", "version": "0.2", "scope": "simulation", "contract": backendContractV02,
+		"subject": inv.subject.Document, "obligation_set": batch.ObligationSet, "proof_policy": batch.ProofPolicy,
+		"executions": []record{entry(ids[0], row.Invocation, run.Provenance), entry(ids[1], call, retry.Provenance)},
+	})
+	contract, err := protocol.ParseDigest(backendContractV02)
+	if err != nil || raw == nil {
+		t.Fatal("invalid synthetic batch", err)
+	}
+	in.Request.Source = protocol.SourceBinding{Backend: true, Contract: contract, Batch: digestBytes(raw)}
+	in.Blobs[in.Request.Source.Batch] = raw
+	return in, inv, ids
 }
