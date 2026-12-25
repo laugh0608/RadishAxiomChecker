@@ -228,7 +228,7 @@ func TestV02RequestLengthWithMissingQuery(t *testing.T) {
 			"generator":    {Format: "generator-source", FormatVersion: "0.1"},
 			"rules":        {Format: "evidence-rule", FormatVersion: "0.1"},
 		}}
-		err := in.verifySolverRequest(inv, batchV02{}, batchEntryV02{Request: id.String()}, run)
+		_, err := in.verifySolverRequest(inv, batchV02{}, batchEntryV02{Request: id.String()}, run)
 		if code, _ := rejection.CodeOf(err); (err == nil) != (n == "4") || (err != nil && code != "source-binding-mismatch") {
 			t.Errorf("query length %q: %v", n, err)
 		}

@@ -176,7 +176,8 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	if len(run.Inputs) != 6 {
 		return "", sourceMismatch("wrong solve input roles")
 	}
-	if err := in.verifySolverRequest(inv, batch, row, run); err != nil {
+	request, err := in.verifySolverRequest(inv, batch, row, run)
+	if err != nil {
 		return "", err
 	}
 	if run.Result.Kind == "interrupted" && len(run.Outputs) != 0 {
@@ -213,6 +214,12 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	}
 	if len(capture.Launch) != 8 {
 		return "", sourceMismatch("wrong launch members")
+	}
+	// The execution selects the CLI without the P4 request. Only the
+	// request binds the archive and acceptance to this particular solve.
+	if inv.tools[run.Tool].Artifact != capture.Launch["cli"] ||
+		(request != nil && !request.matchesLaunchMaterials(capture.Launch)) {
+		return "", sourceMismatch("launch differs from execution tool or solver request")
 	}
 	if err := in.checkStream(inv, capture.Stdout, solveStdoutLimit, capture.Terminal.Code == "stdout-limit"); err != nil {
 		return "", err
@@ -329,14 +336,26 @@ type solverRequestV02 struct {
 	}
 }
 
-func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02) error {
+func (request *solverRequestV02) matchesLaunchMaterials(launch map[string]string) bool {
+	var tool struct {
+		Acceptance              string `json:"acceptance_record_digest"`
+		Payload                 string `json:"payload_digest"`
+		Name, Version, Platform string
+	}
+	return decodeStructure(request.Tool, &tool) == nil &&
+		tool.Acceptance == launch["acceptance"] && tool.Payload == launch["archive"]
+}
+
+// An absent request has no launch identities to compare. The inventory
+// retains the missing digest and prevents semantic acceptance.
+func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02) (*solverRequestV02, error) {
 	raw, err := in.artifact(inv, row.Request, "axiom-p4-solver-request", "0.2")
 	if err != nil || raw == nil {
-		return err
+		return nil, err
 	}
 	var request solverRequestV02
 	if err := decodeCanonical(raw, &request); err != nil {
-		return err
+		return nil, err
 	}
 	binding := request.Binding
 	if request.Format != "axiom-p4-solver-request" || request.Version != "0.2" ||
@@ -345,19 +364,19 @@ func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV0
 		request.Query.ByteLength != strconv.FormatUint(inv.artifacts[input(run, "query")].ByteLength, 10) ||
 		request.Query.ArtifactType != "axiom-smtlib2-qf-uflia-query0.3" ||
 		request.Layout != input(run, "layout") || request.Symbols != input(run, "symbols") {
-		return sourceMismatch("solver request differs from target, IR, query or execution inputs")
+		return nil, sourceMismatch("solver request differs from target, IR, query or execution inputs")
 	}
 	if run.Rule == axSolverRules && !axBoundSolveLimits(request.Limits, run.Limits) {
-		return sourceMismatch("solver request limits differ from execution limits")
+		return nil, sourceMismatch("solver request limits differ from execution limits")
 	}
 
 	if _, err := in.artifact(inv, binding.Generator, "generator-source", "0.1"); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := in.artifact(inv, request.Query.Rules, "evidence-rule", "0.1"); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return &request, nil
 }
 
 func axBoundSolveLimits(raw []byte, limits []limitV02) bool {

@@ -32,17 +32,11 @@ type axSolve struct {
 
 // Interrupted and completed attempts must describe the same supported solve.
 func (request solverRequestV02) matchesAXSolve(inv evidenceInventory, run executionV02, capture solveSourceV02) bool {
-	var tool struct {
-		Acceptance              string `json:"acceptance_record_digest"`
-		Payload                 string `json:"payload_digest"`
-		Name, Version, Platform string
-	}
 	return run.Rule == axSolverRules && request.Rules == run.Rule && request.Profile == axSolverProfile &&
 		request.Query.ByteLength == strconv.FormatUint(inv.artifacts[input(run, "query")].ByteLength, 10) &&
 		request.Query.Rules == axQueryRules && request.Query.EncodingProfile == axQueryProfile &&
 		request.Query.Dialect == "SMT-LIB-2.6/QF_UFLIA" && request.Binding.Semantics == "sha256:"+axiomir.SemanticsV02 &&
-		decodeStructure(request.Tool, &tool) == nil && tool.Acceptance == capture.Launch["acceptance"] &&
-		tool.Payload == capture.Launch["archive"] && inv.tools[run.Tool].Artifact == capture.Launch["cli"]
+		request.matchesLaunchMaterials(capture.Launch) && inv.tools[run.Tool].Artifact == capture.Launch["cli"]
 }
 
 // The exchange layer has already authenticated the entire batch, request,

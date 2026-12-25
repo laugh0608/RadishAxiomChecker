@@ -158,8 +158,10 @@ func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspect
 	target := digestBytes([]byte("target")).String()
 	layout := add([]byte("layout"), "axiom-p4-input-layout", "0.1", false)
 	symbols := add([]byte("symbols"), "axiom-p4-query-symbols", "0.1", false)
+	inv.tools = map[string]toolV02{"solver": {Artifact: launch["cli"], Name: "solver", Version: "1", Roles: []string{"prover"}}}
 	request := add(encodeV02(record{
-		"format": "axiom-p4-solver-request", "version": "0.2", "adapter": record{}, "limits": record{}, "tool": record{},
+		"format": "axiom-p4-solver-request", "version": "0.2", "adapter": record{}, "limits": record{},
+		"tool":           record{"name": "solver", "version": "1", "platform": "sim", "payload_digest": launch["archive"], "acceptance_record_digest": launch["acceptance"]},
 		"protocol_rules": "rules", "profile": "profile", "layout": layout, "symbols": symbols,
 		"binding": record{"generator_source": add([]byte("generator"), "generator-source", "0.1", false), "ir_artifact": inv.subject.IR, "ir_document_digest": inv.subject.Document,
 			"obligation": target, "obligation_set_artifact": set, "semantics_digest": "semantics"},
@@ -216,7 +218,7 @@ func (tc outputCaseV02) fixture(t *testing.T, responseChange string) (V02Inspect
 		obs["stderr"] = record{"kind": "prefix", "artifact": other}
 	}
 	wantStatus := "interrupted"
-	run := executionV02{Mode: solveMode, Obligation: target, Result: terminalV02{Kind: "interrupted", Code: tc.code},
+	run := executionV02{Mode: solveMode, Tool: "solver", Obligation: target, Result: terminalV02{Kind: "interrupted", Code: tc.code},
 		Inputs: []struct{ Role, Artifact string }{{"canonical-ir", inv.subject.IR}, {"layout", layout}, {"obligation-set", set}, {"query", query}, {"request", request}, {"symbols", symbols}}}
 	terminal := record{"kind": "interrupted", "code": tc.code}
 	if tc.code == "" {
