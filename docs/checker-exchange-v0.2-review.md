@@ -1,3 +1,7 @@
+---
+maintenance: living
+---
+
 # Independent Check v0.2 交换验收
 
 本切片基于主仓 RadishAxiom `8d924f0ec6c076f770ba9f8a36ae3263f27e51b7` 与本仓 `15001af778204b1a4fdc379eceeb0e26d02f7bd7`。候选契约原字节摘要为 `sha256:b060d887493f3d7999ad0aeb0464e669b0bd57ef445106bafe5d2b0dc1bd9317`，后端登记原字节摘要为 `sha256:82b1554a842fec6bef7e19be6f5a5618e6cf7271d0bfa8ec6fc70d87c3300a1e`。
@@ -13,6 +17,114 @@ radishaxiom-independent-checker-go check-v0.2 \
 ```
 
 `no-backend` 省略最后一个参数。入口要求空 stdin。可形成回执时 stdout 为规范 v0.2 JCS，语义拒绝与不足均用结果字段表达。缺失 Evidence blob 时回执记录声明的 `expected_content_digest`，实测字节存在时记录 `content_digest`。两个字段都使用原字节摘要域。无法建立真实输入绑定时以非零退出报告调用失败。候选交换载荷上限取请求值与 8 MiB 的较小值，单原件仍受 1 MiB 上限约束。
+
+<a id="launch"></a>
+
+## 启动材料与缺件
+
+2026-12-25，接续 `1c74bef`。旧实现到[语义核对](../internal/bundle/v02_replay.go)才比较三项启动身份。缺少任一原件就无法到达该层。[来源核对](../internal/bundle/v02_source.go)现在沿包外固定的批次、execution 和本次 capture 核对已有声明。要求各角色描述符的格式与版本正确，归档与接受记录还须有本次 P4 请求才能对照。
+
+| 可见声明 | 逐次核对 |
+| --- | --- |
+| `launch.cli` | 按 execution 的 tool ID 取 Evidence 工具的 artifact。CLI 与监督器同为 `tool-executable`，不能互换。缺请求或缺可执行文件正文时仍可比较两个引用 |
+| `launch.archive` | 与请求 `tool.payload_digest` 对照。缺请求时不从其他调用推断 |
+| `launch.acceptance` | 与请求 `tool.acceptance_record_digest` 对照。缺 capture 时三项都不从散落原件推断 |
+
+已知矛盾按 `identity / rejected / source-binding-mismatch` 报告，同时保留缺件清单。仅缺件则保留不足。完整错绑包原先在语义层拒绝的，现可更早定位到来源。历史回执保持原身份。限 `simulation`，未认证真实归档成员、装载或用途，也未扩大中止原因的独立核验范围。
+
+[独立测试](../internal/bundle/v02_launch_test.go)在完成与 stderr 超限两种情形各验 21 例。另用测试程序核对 55 组合成交换，32 组拒绝（28 组同时缺件）、22 组不足、1 组带信任接受。源码身份按本批输入重算，已发布制品不变。
+
+<a id="stdin"></a>
+
+## 查询发送中止
+
+2026-12-23 补充 `check-v0.2` 的合成来源核对。主仓 `28dfc44` 记录了本仓 `36ffaed` 对有效短前缀的误拒。保留上述两份契约摘要及 v0.1 入口。本节的 stdin 指向求解器发送的字节，Checker 命令自身仍要求空 stdin。
+
+- 请求、执行输入与查询描述符须绑定同一查询和字节数。已启动时 stdin 恰含 `kind`、`artifact`。完整且确认 EOF 用 `complete`。全量写完但未确认 EOF 用 `prefix`。两者都引用本次查询，只有前者可进入正常响应检查。
+- 短 `prefix` 仅用于中止，引用 `raw-stream / 0.1`。长度可以为零，必须短于查询，已交付的原件按字节从查询起点比较。相同摘要沿用唯一描述符和计费。缺文件保留 `artifact-missing`，不从查询合成。已知的类型、长度、内容或标记矛盾触发拒绝，仍列缺件。
+- 未启动仅允许 `{kind: absent}`，三流均缺席、无退出值，首因须为 `tool-unavailable`。已启动不能用缺席表示写了零字节。
+- [来源检查](../internal/bundle/v02_stdin.go)先核对流和有序失败事实。前缀本身不能确定超时。[历史核验](../internal/bundle/v02_history.go)只为已启动且首因、时间及请求预算均支持的 `deadline` 提供求解中止支持。其他中止原因继续受原验收范围限制。见[回归用例](../internal/bundle/v02_stdin_test.go)。
+
+<a id="stderr"></a>
+
+## 输出中止与可见矛盾
+
+2026-12-24，从 `3a42670` 接续。限定 `check-v0.2` 的 simulation，沿用原契约、回执及限额。先检查仍可绑定到本次尝试的材料，再汇总缺件。缺件本身不能证明矛盾。
+
+| 可取得的材料 | [来源检查](../internal/bundle/v02_source.go)可判定的事实 |
+| --- | --- |
+| capture 和流描述符 | stdout、stderr 分别以 4 MiB、64 KiB 为上限。若终态指明该流超限，必须是恰好达到上限的 `prefix`。即便没有 observation 或原件也拒绝短一、过长、完整流或缺席。完成响应须有两条完整流 |
+| 另有 observation | 同一 invocation、请求和流引用。超限声明须对应超额计数与足额前缀，包括非首个事件。核对观察耗时、同刻顺序和首因。未超限的普通前缀允许留存量小于观察量 |
+| 缺 capture | 不能从散落的文件重建尝试。缺 observation 时不填读取量。已有矛盾保留拒绝及缺件列表，只有缺件则报告不足 |
+
+`absent` 只有 kind，另外两种流须指向 `raw-stream / 0.1`。流引用不接受诊断的 ref 字段。错绑按来源拒绝，计数、额度或事件矛盾按 `invalid-state-support` 拒绝。见[独立合成用例](../internal/bundle/v02_output_test.go)。
+
+只凭 65,536 字节的同一 stderr 原件无法分辨读到了 65,537 还是 65,538 字节。两种计数都能满足通用模拟约束。[中止复核](../internal/bundle/v02_history.go)对这类输出归因仍报告 `incomplete / source-unavailable`。独立核实求解中止仍限既有 deadline 条件。真实来源与容量另审。
+
+<a id="stdout"></a>
+
+## stdout 交付与完成响应
+
+2026-12-24，接续 `7aad279`。单件交换上限 1 MiB 与求解输出上限 4 MiB 分开核对。[独立用例](../internal/bundle/v02_output_test.go)覆盖 1 MiB 的普通 deadline 前缀、错误的首发或后发超限声明，以及完成响应的双流绑定。
+
+- 中止时，capture 已声明 `stdout-limit` 但只登记 1 MiB 时，即便缺原件或 observation，仍按 `invalid-state-support` 拒绝。若只有 observation 能显示第二个事件或少报的计数，缺它就保留不足。缺 capture 时不能从孤立的 observation 推断首因。
+- 完成时，[来源检查](../internal/bundle/v02_source.go)沿执行的唯一 response 输出核对请求、两条完整流及各自的 `raw-stream / 0.1` 描述符。长度须与已登记字节数的规范十进制字符串一致。登记 6 字节却声明 `5` 或 `06`，即使缺流、observation 或 capture 也按 `source-binding-mismatch` 拒绝，并列出缺件。
+- 只有拿到 capture 才比较响应与本次捕获的两个流摘要。缺 response 时保留缺件，禁止用其他尝试的同内容流补造响应。通过这些局部检查不提供求解状态支持。完整路径仍须核对实际字节与历史。
+
+整件 4 MiB 前缀仍超候选交换预算。不能由传输拒收推断求解超限，也不能把前缀当成完整响应或已验证的中止原因。
+
+<a id="ownership"></a>
+
+## 重试时的 stdout 归属
+
+2026-12-24，从 `56ff3fe` 接续。[批次复核](../internal/bundle/v02_source.go)对每个 solve 先核对有序执行、唯一 invocation、请求及 provenance。沿本次 capture 的 stdout 引用查流描述符，再比对同次 observation。以下只适用于现有 v0.2 模拟材料。
+
+| 本批可见的事实 | 判定 |
+| --- | --- |
+| 两次调用的请求相同，stdout 摘要相同 | 允许复用原字节，仍逐次核对流、观察量和中止事实。若同一流又用作 stderr，须同时满足 64 KiB 上限。超出按 `invalid-state-support` 拒绝 |
+| 两个不同 invocation 指向同一 capture，或两个已绑定的 capture 指向同一 observation | 两类记录各自在正文中绑定唯一 invocation。即使缺共享文件也能确定冲突，按 `source-binding-mismatch` 拒绝，仍列缺件 |
+| 重试缺 capture | 保留缺件，不能凭前次流摘要或游离 observation 认定重试输出。若中止执行直接声明 response，单凭执行记录即拒绝 |
+| 重试把 stdout 同时用作启动策略 | `raw-stream` 不满足 `execution-policy` 的格式要求，即使没有流正文仍拒绝 |
+
+[独立测试](../internal/bundle/v02_output_test.go)中，23 个归属子例含 5 个直接在内存中核对 4 MiB 前缀的用例。这些只测试来源检查，不提供真实读取、首因或跨仓传输证据。缺件时未发现冲突也不产生状态支持。实际交换继续先按 1 MiB / 8 MiB 及请求中更严的限制检查声明总量。
+
+<a id="preflight"></a>
+
+## 整批字节预检与读取顺序
+
+2026-12-24，从 `2735811` 接续。[读取器](../internal/bundle/v02.go)仍只接收模拟包。下列顺序限定在 `check-v0.2` 的输入阶段。
+
+1. [根目录检查](../internal/bundle/verify.go)先核类型与布局。根目录至多取 4 项，`blobs` 至多取 2 项，均含用于识别多余文件的一项。这两层与 v0.1 共用，旧版原件读取流程不变。
+2. 读取请求与清单，核对包外固定身份、版本、摘要顺序、唯一性与角色。先按请求和接收端较严者检查每项长度与无溢出的总和。末项超限返回 `resource-limit`，不枚举 `sha256`，不读原件，不在账本留下部分声明费。请求和清单的解析工作已发生。
+3. 清单有 N 项时，从 `sha256` 最多取 N+1 项。成功枚举后先按清单登记声明字节，包括缺件。拒绝未列出或重复的名字与可见类型冲突后，按清单顺序读取在场原件。一个摘要有多个用途也只读取一次，后续用途各自复核。目录项上限按 Go 接口返回的项数计算，不保证内核预读量或读取期间的快照隔离。
+
+[包内测试](../internal/bundle/v02_preflight_test.go)分别记录枚举、读取调用、返回字节及[账本](../internal/resourcebudget/ledger.go)。同一账本单独重复两次原件阶段，一件 65,537 字节的原件累计返回 131,074 字节，声明只计 65,537，摘要块和相应语义步数各计 4。常规调用只经过该阶段一次。
+
+| 情况 | 读取与计费 |
+| --- | --- |
+| 缺件或空件 | 缺件占声明量，均不计摘要块 |
+| 普通短件或长件 | 短件已读到实长，长件可在文件大小检查时停止。长度不符均跳过摘要 |
+| 等长错件 | 按每件实长向上取整至 64 KiB 块计费，再报摘要错误 |
+| Evidence 实长超过声明 | 在单件上限内仍取实际身份，按实长计块并报告长度错误。返回字节可能超过声明总额 |
+
+构造[回执](../internal/checkresult/v02.go)时还会从内存重算 Evidence 摘要。摘要块不能代表所有散列或实际 I/O。集合项和语义步数沿用身份建立期间先累计、激活账本时执行请求限额的规则。
+
+<a id="receipt"></a>
+
+## 集合项与回执资格
+
+2026-12-24，从 `b2f7f8b` 接续。请求与清单分别受单文档解析硬限保护。每个对象成员、数组元素计一项。另按请求的 `collection-items` 累计挂接到账本的工作。激活前已超限时仍保留累计值，激活时才报告。Evidence 身份及部分来源材料单独解析，账本没有计入全部解析工作。
+
+| 已取得的事实 | 当前行为 |
+| --- | --- |
+| 清单列出 Evidence，目录缺该文件 | 保留预期摘要、缺件检查和实际缺件清单。若还存在确定矛盾则拒绝优先 |
+| Evidence 在场且可测，确有格式错误，同时累计预算耗尽 | [命令行回归](../internal/checkercli/exchange_v02_test.go)核对实测摘要与不可用文档身份。拒绝仍优先，同时保留 `state-support / incomplete / source-unavailable` |
+| Evidence 在场但超过可测单件上限 | 读取器立即返回 `length-mismatch`，不再读取后件。调用失败，stdout 为空。普通错长原件仍保留诊断并继续检查 |
+| Evidence 实长与声明不同但可测 | 保留实测身份。设整批声明 S、Evidence 声明 e、有效单件上限 A，固定目录中原件成功返回量最多为 S−e+A，当前可达 9 MiB。该数值不含请求、清单或系统预读 |
+
+[读取测试](../internal/bundle/v02_preflight_test.go)覆盖累计额度恰限与超一、单文档 10,000 与 10,001 项，以及实长恰限与不可测的差别。主仓的 104 件重试样本累计 777 项后激活，预算 103 与 104 时均读完原件再报告不足。只有后者能通过主仓整包件数检查。当前未改变准入、账本激活时机或容量。
+
+**模拟调用兼容变化。** 单文档解析因硬限停止时，不再以 `invalid-json` 拒绝。若 `EvidenceIdentity` 因此无法建立文档身份，`check-v0.2` 退出 1，stderr 报 `resource-limit`，stdout 为空。若已有身份而 `VerifySource` 因此停止，退出 0，回执保留 `state-support / incomplete / source-unavailable` 和已取得的检查。与累计不足并存时同一检查只记一次，已有确定拒绝优先。调用方仍须独立核对输入，整包中可见的矛盾不会因收到回执而消失。v0.1 与已发布载荷不变。
 
 ## 本机合成语义验收
 

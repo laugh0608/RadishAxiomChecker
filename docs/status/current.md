@@ -1,6 +1,10 @@
+---
+maintenance: living
+---
+
 # Checker 当前状态与能力边界
 
-规划复核日期 2026-12-12。分仓 v0.2 合成验收记录截至 2026-11-22。
+更新日期 2026-12-25。分仓 v0.2 仅接受限定的合成来源。
 
 用途：供协作者读取当前能力、近期顺位和待复核问题。专题入口见[文档索引](../README.md)，可验收目标见[开发计划](../development-plan.md)。本页不是新语义或公共格式，也不记录某次 payload 的可执行授权。
 
@@ -32,7 +36,10 @@ v0.1 的历史能力盘点以 `f960603` 为基线。v0.2 通过独立的 `check-
 
 | 层面 | 已复核 | 待验收 |
 | --- | --- | --- |
-| 交换与来源 | 包外 request / contract / batch pin，预期与实测 Evidence 摘要，缺件回执，来源与历史运行信任的限定核对 | 产品 consumer、真实来源和本切片外的中止原因 |
+| 交换与来源 | 包外 request / contract / batch pin。[预检与回执](../checker-exchange-v0.2-review.md#receipt)区分缺件、超限与拒绝。[启动身份](../checker-exchange-v0.2-review.md#launch)可见错绑优先拒绝，仍列缺件 | 实际 I/O 硬限、制品资格与真实来源待验 |
+| [查询发送中止](../checker-exchange-v0.2-review.md#stdin) | 按本次查询核对完整、短前缀、实测空前缀与 EOF 未确认，区分缺件与错件。仅合成 `deadline` 可按既有规则核对超时 | 短前缀不支持正常响应。真实捕获、其他求解中止的独立归因待审 |
+| [输出中止](../checker-exchange-v0.2-review.md#stderr)与[完成响应](../checker-exchange-v0.2-review.md#stdout) | 按可见声明、计数和事件拒绝矛盾并列缺件。缺 capture 时仍核对执行直接绑定的响应与流描述符 | 只核对声明一致性。真实前缀、读取量及首因待取证。交换仍限单件 1 MiB、合计 8 MiB，容不下完整 4 MiB stdout 前缀 |
+| [stdout 归属](../checker-exchange-v0.2-review.md#ownership) | 同请求重试可共用流字节。每次调用独立绑定 capture 和 observation，逐用途核对类型及限额 | 缺 capture 不借用前次记录。4 MiB 前缀仅在内存中核对引用，未开放大件交换 |
 | P1 / P2 与 S1–S3 | 公开标量片段的严格 IR，13 项核心义务重建。三候选各四项结构、空效果和两字段来源支持 | 一般 IR 构造、rejected-ir 确定性失败重演、公共迁移 |
 | P4-A / B | 原始 SAT 模型到规范 world 与 Text 类，绑定世界上的 guarantee、row-coverage、数值范围、节点总性和键基数；完整包错绑和同目标冲突拒绝 | 完整 SMT 公式等价性、一般 IR 与输入拒绝的逐字段见证 |
 | 回执与预算 | 十个原生交接包为 7 个 `accepted-with-trust`、2 个 `rejected`、1 个 `incomplete`。预算充足时 `model-invalid` 完成核对。逐义务支持、消费策略、合法 IR 结论与三类结构化中止已复核 | 通用证书、一般 IR 与来源、产品资格和无后端接受路径 |

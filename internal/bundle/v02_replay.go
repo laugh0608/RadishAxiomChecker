@@ -30,6 +30,15 @@ type axSolve struct {
 	stdout  []byte
 }
 
+// Interrupted and completed attempts must describe the same supported solve.
+func (request solverRequestV02) matchesAXSolve(inv evidenceInventory, run executionV02, capture solveSourceV02) bool {
+	return run.Rule == axSolverRules && request.Rules == run.Rule && request.Profile == axSolverProfile &&
+		request.Query.ByteLength == strconv.FormatUint(inv.artifacts[input(run, "query")].ByteLength, 10) &&
+		request.Query.Rules == axQueryRules && request.Query.EncodingProfile == axQueryProfile &&
+		request.Query.Dialect == "SMT-LIB-2.6/QF_UFLIA" && request.Binding.Semantics == "sha256:"+axiomir.SemanticsV02 &&
+		request.matchesLaunchMaterials(capture.Launch) && inv.tools[run.Tool].Artifact == capture.Launch["cli"]
+}
+
 // The exchange layer has already authenticated the entire batch, request,
 // capture and response bindings. Here only a clean, complete capture qualifies.
 func (in V02Inspection) axCompletedSolve(inv evidenceInventory, run executionV02) (axSolve, bool) {
@@ -40,16 +49,7 @@ func (in V02Inspection) axCompletedSolve(inv evidenceInventory, run executionV02
 	read := func(pin string, dst any) bool {
 		return decodeCanonical(in.Blobs[inv.artifacts[pin].ContentDigest], dst) == nil
 	}
-	var observation struct {
-		Format, Version, Scope, Invocation, Request, Source string
-		ElapsedMS                                           string `json:"elapsed_ms"`
-		Cleanup                                             string
-		Exit, Failures                                      json.RawMessage
-		Scheduled, Started                                  bool
-		Stdin, Stdout, Stderr                               referenceV02
-		StdoutObserved                                      string `json:"stdout_observed"`
-		StderrObserved                                      string `json:"stderr_observed"`
-	}
+	var observation solveObservationV02
 	var response struct {
 		Format, Version, Request string
 		OuterTermination         string `json:"outer_termination"`
@@ -60,25 +60,15 @@ func (in V02Inspection) axCompletedSolve(inv evidenceInventory, run executionV02
 		!read(out.capture.Observation, &observation) || !read(output(run, "response"), &response) {
 		return out, false
 	}
-	request := out.request
-	var tool struct {
-		Acceptance              string `json:"acceptance_record_digest"`
-		Payload                 string `json:"payload_digest"`
-		Name, Version, Platform string
-	}
-	if request.Query.ByteLength != strconv.FormatUint(inv.artifacts[input(run, "query")].ByteLength, 10) ||
-		request.Profile != axSolverProfile || request.Rules != axSolverRules || request.Query.Rules != axQueryRules ||
-		request.Query.EncodingProfile != axQueryProfile || request.Query.Dialect != "SMT-LIB-2.6/QF_UFLIA" ||
-		request.Binding.Semantics != "sha256:"+axiomir.SemanticsV02 || decodeStructure(request.Tool, &tool) != nil ||
-		tool.Acceptance != out.capture.Launch["acceptance"] || tool.Payload != out.capture.Launch["archive"] ||
-		inv.tools[run.Tool].Artifact != out.capture.Launch["cli"] ||
-		!observation.Started || observation.Cleanup != "confirmed-empty" || string(observation.Failures) != "[]" ||
+	if !out.request.matchesAXSolve(inv, run, out.capture) ||
+		!observation.Started || observation.Cleanup != "confirmed-empty" ||
+		observation.Failures == nil || len(observation.Failures) != 0 ||
 		string(observation.Exit) != `{"code":"0","kind":"exited"}` || !bytes.Equal(observation.Exit, response.Exit) ||
-		observation.Stdin != (referenceV02{Kind: "complete", Artifact: input(run, "query")}) {
+		observation.Stdin.Kind != "complete" || observation.Stdin.pin() != input(run, "query") {
 		return out, false
 	}
-	out.stdout = in.Blobs[inv.artifacts[out.capture.Stdout.Artifact].ContentDigest]
-	stderr := in.Blobs[inv.artifacts[out.capture.Stderr.Artifact].ContentDigest]
+	out.stdout = in.Blobs[inv.artifacts[out.capture.Stdout.pin()].ContentDigest]
+	stderr := in.Blobs[inv.artifacts[out.capture.Stderr.pin()].ContentDigest]
 	if !utf8.Valid(stderr) || response.Stdout.Length != strconv.Itoa(len(out.stdout)) ||
 		response.Stderr.Length != strconv.Itoa(len(stderr)) ||
 		observation.StdoutObserved != response.Stdout.Length || observation.StderrObserved != response.Stderr.Length {

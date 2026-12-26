@@ -9,6 +9,7 @@
 | 当前能力、近期顺位、待验证问题与停止线 | [当前状态](status/current.md) |
 | 语义可靠性、同域泛化、证明链与结果表达验收 | [开发计划](development-plan.md) |
 | 分支、CI、发布和外部操作边界 | [仓库治理](repository-governance.md) |
+| 文档编写标准、元数据与 A/B/C 同步 | [STANDARDS.md](STANDARDS.md) |
 | 精确源码输入集合与摘要重放 | [checker.source](checker-source-v0.1.md) |
 
 整体规划与能力归属见[能力专题地图](topics.md)；本页保留原切片导航，实际状态只维护在 current。

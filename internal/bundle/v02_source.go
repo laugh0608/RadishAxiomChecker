@@ -3,6 +3,7 @@ package bundle
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"radishaxiom.dev/independent-checker-go/internal/protocol"
@@ -15,7 +16,7 @@ const replayMode = "p4-target-replay-v0.1"
 const backendContractV02 = "sha256:82b1554a842fec6bef7e19be6f5a5618e6cf7271d0bfa8ec6fc70d87c3300a1e"
 
 type limitV02 struct{ Name, Unit, Value string }
-type referenceV02 struct {
+type diagnosticReferenceV02 struct {
 	Kind     string
 	Artifact string `json:"artifact,omitempty"`
 	Ref      string `json:"ref,omitempty"`
@@ -39,7 +40,7 @@ type solveSourceV02 struct {
 	Format, Version, Scope, Invocation, Observation, Request string
 	Launch                                                   map[string]string
 	ProofPolicy                                              string `json:"proof_policy"`
-	Stdout, Stderr                                           referenceV02
+	Stdout, Stderr                                           streamReferenceV02
 	Terminal                                                 terminalV02
 }
 type replaySourceV02 struct {
@@ -70,6 +71,7 @@ func (in V02Inspection) verifyBatch(inv evidenceInventory, ids []string) ([]prot
 		return nil, err
 	}
 	seen := map[string]bool{}
+	solveRecords := map[string]bool{}
 	var interruptions []protocol.Digest
 	var solveStatus string
 	for i, row := range batch.Executions {
@@ -90,7 +92,7 @@ func (in V02Inspection) verifyBatch(inv evidenceInventory, ids []string) ([]prot
 			if row.Upstream.Kind != "none" || row.Upstream.Execution != "" || solveStatus == "sat" {
 				return nil, sourceMismatch("solve upstream or preceding SAT replay differs")
 			}
-			status, err := in.verifySolve(inv, batch, row, run)
+			status, err := in.verifySolve(inv, batch, row, run, solveRecords)
 			if err != nil {
 				return nil, err
 			}
@@ -146,7 +148,22 @@ func (in V02Inspection) artifact(inv evidenceInventory, pin, format, version str
 	return in.Blobs[a.ContentDigest], nil
 }
 
-func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02) (string, error) {
+// Captures and observations each name one invocation. Two distinct calls
+// cannot share either pin, even if the record is missing. Request and stream
+// bytes carry no such constraint and are checked separately for every use.
+func (in V02Inspection) solveRecord(inv evidenceInventory, seen map[string]bool, pin, format string) ([]byte, error) {
+	raw, err := in.artifact(inv, pin, format, "0.1")
+	if err != nil {
+		return nil, err
+	}
+	if seen[pin] {
+		return nil, sourceMismatch("solve capture or observation reused across invocations")
+	}
+	seen[pin] = true
+	return raw, nil
+}
+
+func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02, records map[string]bool) (string, error) {
 	for role, version := range map[string][2]string{
 		"query":   {"axiom-smtlib2-qf-uflia-query0.3", "0.3"},
 		"request": {"axiom-p4-solver-request", "0.2"}, "symbols": {"axiom-p4-query-symbols", "0.1"},
@@ -159,12 +176,24 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	if len(run.Inputs) != 6 {
 		return "", sourceMismatch("wrong solve input roles")
 	}
-	if err := in.verifySolverRequest(inv, batch, row, run); err != nil {
+	request, err := in.verifySolverRequest(inv, batch, row, run)
+	if err != nil {
 		return "", err
 	}
-	raw, err := in.artifact(inv, row.Provenance, "axiom-evidence-backend-capture", "0.1")
-	if err != nil || raw == nil {
+	if run.Result.Kind == "interrupted" && len(run.Outputs) != 0 {
+		return "", sourceMismatch("interrupted solve has execution outputs")
+	}
+	raw, err := in.solveRecord(inv, records, row.Provenance, "axiom-evidence-backend-capture")
+	if err != nil {
 		return "", err
+	}
+	if raw == nil {
+		// The execution still binds a completed response, but without
+		// the capture neither its stream ownership nor status is known.
+		if run.Result.Kind == "completed" {
+			return "", in.verifySolveResponse(inv, run, row.Request, nil)
+		}
+		return "", nil
 	}
 	var capture solveSourceV02
 	if err := decodeCanonical(raw, &capture); err != nil {
@@ -186,73 +215,55 @@ func (in V02Inspection) verifySolve(inv evidenceInventory, batch batchV02, row b
 	if len(capture.Launch) != 8 {
 		return "", sourceMismatch("wrong launch members")
 	}
-	if err := in.checkStream(inv, capture.Stdout); err != nil {
+	// The execution selects the CLI without the P4 request. Only the
+	// request binds the archive and acceptance to this particular solve.
+	if inv.tools[run.Tool].Artifact != capture.Launch["cli"] ||
+		(request != nil && !request.matchesLaunchMaterials(capture.Launch)) {
+		return "", sourceMismatch("launch differs from execution tool or solver request")
+	}
+	if err := in.checkStream(inv, capture.Stdout, solveStdoutLimit, capture.Terminal.Code == "stdout-limit"); err != nil {
 		return "", err
 	}
-	if err := in.checkStream(inv, capture.Stderr); err != nil {
+	if err := in.checkStream(inv, capture.Stderr, solveStderrLimit, capture.Terminal.Code == "stderr-limit"); err != nil {
 		return "", err
 	}
-	raw, err = in.artifact(inv, capture.Observation, "axiom-evidence-capture-observation", "0.1")
+	raw, err = in.solveRecord(inv, records, capture.Observation, "axiom-evidence-capture-observation")
 	if err != nil {
 		return "", err
 	}
 	if raw != nil {
-		var observation struct {
-			Format, Version, Scope, Invocation, Request, Source string
-			ElapsedMS                                           string `json:"elapsed_ms"`
-			Cleanup                                             string
-			Exit, Failures                                      json.RawMessage
-			Scheduled, Started                                  bool
-			Stdin, Stdout, Stderr                               referenceV02
-			StdoutObserved                                      string `json:"stdout_observed"`
-			StderrObserved                                      string `json:"stderr_observed"`
-		}
+		var observation solveObservationV02
 		if err := decodeCanonical(raw, &observation); err != nil {
 			return "", err
 		}
 		if observation.Format != "axiom-evidence-capture-observation" || observation.Version != "0.1" ||
 			observation.Scope != "simulation" || observation.Invocation != row.Invocation || observation.Request != row.Request ||
-			observation.Stdout != capture.Stdout || observation.Stderr != capture.Stderr || !observation.Scheduled {
+			!observation.Stdout.matches(capture.Stdout) || !observation.Stderr.matches(capture.Stderr) || !observation.Scheduled {
 			return "", sourceMismatch("capture observation differs from source")
 		}
 		if _, err := in.artifact(inv, observation.Source, "captured-source", "0.1"); err != nil {
 			return "", err
 		}
-		if observation.Stdin.Artifact != "" && observation.Stdin.Artifact != input(run, "query") {
-			return "", sourceMismatch("observed stdin differs from solve query")
+		if err := in.verifyObservedStdin(inv, input(run, "query"), capture.Terminal, observation); err != nil {
+			return "", err
+		}
+		if !observation.validEvents(inv, capture.Terminal) {
+			return "", rejection.New(rejection.InvalidStateSupport, "capture event order or interruption cause differs")
 		}
 	}
 	switch capture.Terminal.Kind {
 	case "completed":
 		status := capture.Terminal.Status
-		if !slices.Contains([]string{"sat", "unsat", "unknown"}, status) || capture.Terminal.Code != "" || len(run.Outputs) != 1 {
+		if !slices.Contains([]string{"sat", "unsat", "unknown"}, status) || capture.Terminal.Code != "" ||
+			capture.Stdout.Kind != "complete" || capture.Stderr.Kind != "complete" {
 			return "", sourceMismatch("invalid completed solve terminal")
 		}
-		raw, err := in.artifact(inv, output(run, "response"), "axiom-p4-solver-response-observation", "0.1")
-		if err != nil {
+		if err := in.verifySolveResponse(inv, run, row.Request, &capture); err != nil {
 			return "", err
-		}
-		if raw != nil {
-			var response struct {
-				Format, Version, Request string
-				OuterTermination         string `json:"outer_termination"`
-				Exit                     json.RawMessage
-				Stdout, Stderr           responseStreamV02
-			}
-			if err := decodeCanonical(raw, &response); err != nil {
-				return "", err
-			}
-			if response.Format != "axiom-p4-solver-response-observation" || response.Version != "0.1" ||
-				response.Request != row.Request || response.OuterTermination != "none" ||
-				!response.Stdout.Complete || !response.Stderr.Complete ||
-				capture.Stdout.Kind != "complete" || capture.Stderr.Kind != "complete" ||
-				response.Stdout.Digest != capture.Stdout.Artifact || response.Stderr.Digest != capture.Stderr.Artifact {
-				return "", sourceMismatch("response input or captured streams differ")
-			}
 		}
 		return status, nil
 	case "interrupted":
-		if capture.Terminal.Code == "" || capture.Terminal.Status != "" || len(run.Outputs) != 0 {
+		if capture.Terminal.Code == "" || capture.Terminal.Status != "" {
 			return "", sourceMismatch("invalid interrupted solve terminal")
 		}
 		return "interrupted", nil
@@ -265,6 +276,42 @@ type responseStreamV02 struct {
 	Length   string `json:"byte_length"`
 	Complete bool
 	Digest   string `json:"raw_digest"`
+}
+
+// The inventory has already matched each descriptor to the manifest. Compare
+// its canonical decimal length even if the raw stream was not delivered.
+func (s responseStreamV02) matchesDescriptor(inv evidenceInventory, limit uint64) bool {
+	desc, ok := inv.artifacts[s.Digest]
+	return ok && s.Complete && desc.Format == "raw-stream" && desc.FormatVersion == "0.1" &&
+		desc.ByteLength <= limit && s.Length == strconv.FormatUint(desc.ByteLength, 10)
+}
+
+func (in V02Inspection) verifySolveResponse(inv evidenceInventory, run executionV02, request string, capture *solveSourceV02) error {
+	if len(run.Outputs) != 1 {
+		return sourceMismatch("wrong completed solve outputs")
+	}
+	raw, err := in.artifact(inv, output(run, "response"), "axiom-p4-solver-response-observation", "0.1")
+	if err != nil || raw == nil {
+		return err
+	}
+	var response struct {
+		Format, Version, Request string
+		OuterTermination         string `json:"outer_termination"`
+		Exit                     json.RawMessage
+		Stdout, Stderr           responseStreamV02
+	}
+	if err := decodeCanonical(raw, &response); err != nil {
+		return err
+	}
+	if response.Format != "axiom-p4-solver-response-observation" || response.Version != "0.1" ||
+		response.Request != request || response.OuterTermination != "none" ||
+		!response.Stdout.matchesDescriptor(inv, solveStdoutLimit) || !response.Stderr.matchesDescriptor(inv, solveStderrLimit) {
+		return sourceMismatch("response input or stream descriptor differs")
+	}
+	if capture != nil && (response.Stdout.Digest != capture.Stdout.pin() || response.Stderr.Digest != capture.Stderr.pin()) {
+		return sourceMismatch("response differs from captured streams")
+	}
+	return nil
 }
 
 type solverRequestV02 struct {
@@ -289,34 +336,47 @@ type solverRequestV02 struct {
 	}
 }
 
-func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02) error {
+func (request *solverRequestV02) matchesLaunchMaterials(launch map[string]string) bool {
+	var tool struct {
+		Acceptance              string `json:"acceptance_record_digest"`
+		Payload                 string `json:"payload_digest"`
+		Name, Version, Platform string
+	}
+	return decodeStructure(request.Tool, &tool) == nil &&
+		tool.Acceptance == launch["acceptance"] && tool.Payload == launch["archive"]
+}
+
+// An absent request has no launch identities to compare. The inventory
+// retains the missing digest and prevents semantic acceptance.
+func (in V02Inspection) verifySolverRequest(inv evidenceInventory, batch batchV02, row batchEntryV02, run executionV02) (*solverRequestV02, error) {
 	raw, err := in.artifact(inv, row.Request, "axiom-p4-solver-request", "0.2")
 	if err != nil || raw == nil {
-		return err
+		return nil, err
 	}
 	var request solverRequestV02
 	if err := decodeCanonical(raw, &request); err != nil {
-		return err
+		return nil, err
 	}
 	binding := request.Binding
 	if request.Format != "axiom-p4-solver-request" || request.Version != "0.2" ||
 		binding.IR != inv.subject.IR || binding.Document != inv.subject.Document || binding.Obligation != run.Obligation ||
 		binding.ObligationSet != batch.ObligationSet || request.Query.RawDigest != input(run, "query") ||
+		request.Query.ByteLength != strconv.FormatUint(inv.artifacts[input(run, "query")].ByteLength, 10) ||
 		request.Query.ArtifactType != "axiom-smtlib2-qf-uflia-query0.3" ||
 		request.Layout != input(run, "layout") || request.Symbols != input(run, "symbols") {
-		return sourceMismatch("solver request differs from target, IR, query or execution inputs")
+		return nil, sourceMismatch("solver request differs from target, IR, query or execution inputs")
 	}
 	if run.Rule == axSolverRules && !axBoundSolveLimits(request.Limits, run.Limits) {
-		return sourceMismatch("solver request limits differ from execution limits")
+		return nil, sourceMismatch("solver request limits differ from execution limits")
 	}
 
 	if _, err := in.artifact(inv, binding.Generator, "generator-source", "0.1"); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := in.artifact(inv, request.Query.Rules, "evidence-rule", "0.1"); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return &request, nil
 }
 
 func axBoundSolveLimits(raw []byte, limits []limitV02) bool {
@@ -353,19 +413,32 @@ func axBoundSolveLimits(raw []byte, limits []limitV02) bool {
 	return slices.Equal(want, limits)
 }
 
-func (in V02Inspection) checkStream(inv evidenceInventory, stream referenceV02) error {
+const (
+	solveStdoutLimit = 4 << 20
+	solveStderrLimit = 64 << 10
+)
+
+// A missing observation leaves the actual read count unknown. The capture
+// alone still binds the primary failure and the retained stream descriptors.
+func (in V02Inspection) checkStream(inv evidenceInventory, stream streamReferenceV02, limit uint64, primaryLimit bool) error {
+	var retained uint64
 	switch stream.Kind {
 	case "absent":
-		if stream.Artifact == "" && stream.Ref == "" {
-			return nil
+		if stream.Artifact != nil {
+			return sourceMismatch("absent stream has an artifact")
 		}
 	case "complete", "prefix":
-		if stream.Ref == "" {
-			_, err := in.artifact(inv, stream.Artifact, "raw-stream", "0.1")
+		if _, err := in.artifact(inv, stream.pin(), "raw-stream", "0.1"); err != nil {
 			return err
 		}
+		retained = inv.artifacts[stream.pin()].ByteLength
+	default:
+		return sourceMismatch("invalid stream reference")
 	}
-	return sourceMismatch("invalid stream reference")
+	if retained > limit || (primaryLimit && (stream.Kind != "prefix" || retained != limit)) {
+		return rejection.New(rejection.InvalidStateSupport, "stream declaration differs from output limit")
+	}
+	return nil
 }
 
 func (in V02Inspection) verifyReplay(inv evidenceInventory, row batchEntryV02, run executionV02) (*protocol.Digest, error) {
@@ -409,7 +482,7 @@ type interruptionV02 struct {
 	Solve                                                   string `json:"solve_execution"`
 	Policy                                                  string `json:"component_policy"`
 	Cause                                                   causeV02
-	Diagnostic                                              referenceV02
+	Diagnostic                                              diagnosticReferenceV02
 }
 
 type causeV02 struct {

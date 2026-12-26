@@ -35,10 +35,20 @@ type V02Finding struct {
 const candidateBundleBytes = 8 << 20
 
 func InspectV02(root string, pins V02Pins, ledger *resourcebudget.Ledger) (V02Inspection, error) {
-	if err := verifyRoot(root); err != nil {
+	reader := v02Reader{list: readBoundedDir, read: readRegular}
+	return reader.inspect(root, pins, ledger)
+}
+
+type v02Reader struct {
+	list func(string, int) ([]os.DirEntry, error)
+	read func(string, uint64) ([]byte, uint64, error)
+}
+
+func (reader v02Reader) inspect(root string, pins V02Pins, ledger *resourcebudget.Ledger) (V02Inspection, error) {
+	if err := verifyRoot(root, reader.list); err != nil {
 		return V02Inspection{}, err
 	}
-	raw, _, err := readRegular(filepath.Join(root, "request.jcs"), 64<<10)
+	raw, _, err := reader.read(filepath.Join(root, "request.jcs"), 64<<10)
 	if err != nil {
 		return V02Inspection{}, err
 	}
@@ -60,7 +70,7 @@ func InspectV02(root string, pins V02Pins, ledger *resourcebudget.Ledger) (V02In
 		return V02Inspection{}, rejection.New("source-binding-mismatch", "source batch differs from caller pin")
 	}
 
-	raw, _, err = readRegular(filepath.Join(root, "manifest.jcs"), hardArtifactBytes)
+	raw, _, err = reader.read(filepath.Join(root, "manifest.jcs"), hardArtifactBytes)
 	if err != nil {
 		return V02Inspection{}, err
 	}
@@ -74,7 +84,7 @@ func InspectV02(root string, pins V02Pins, ledger *resourcebudget.Ledger) (V02In
 	if err := verifyRolesV02(out.Request, out.Manifest); err != nil {
 		return V02Inspection{}, err
 	}
-	if err := out.readBlobs(root, ledger); err != nil {
+	if err := out.readBlobs(root, ledger, reader); err != nil {
 		return V02Inspection{}, err
 	}
 	return out, nil
@@ -111,15 +121,11 @@ func verifyRolesV02(request protocol.Request, manifest protocol.Manifest) error 
 	return nil
 }
 
-func (out *V02Inspection) readBlobs(root string, ledger *resourcebudget.Ledger) error {
+func (out *V02Inspection) readBlobs(root string, ledger *resourcebudget.Ledger, reader v02Reader) error {
 	artifactCap := minLimit(out.Request, "artifact-bytes", hardArtifactBytes)
 	bundleCap := minLimit(out.Request, "bundle-bytes", candidateBundleBytes)
-	dir := filepath.Join(root, "blobs", "sha256")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	expected := make(map[string]protocol.Artifact, len(out.Manifest.Artifacts))
+	// Check every declaration, including absent files, before listing the
+	// content directory or charging any part of the manifest.
 	var total uint64
 	for _, a := range out.Manifest.Artifacts {
 		next, ok := addChecked(total, a.ByteLength)
@@ -127,18 +133,37 @@ func (out *V02Inspection) readBlobs(root string, ledger *resourcebudget.Ledger) 
 			return rejection.New(rejection.ResourceLimit, "declared artifacts exceed exchange byte limit")
 		}
 		total = next
-		expected[a.ContentDigest.BlobName()] = a
+	}
+
+	dir := filepath.Join(root, "blobs", "sha256")
+	entries, err := reader.list(dir, len(out.Manifest.Artifacts))
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(out.Manifest.Artifacts))
+	for _, a := range out.Manifest.Artifacts {
+		present[a.ContentDigest.BlobName()] = false
 		if err := ledger.ChargeArtifact(a.ContentDigest.String(), a.ByteLength); err != nil {
 			return err
 		}
 	}
-	present := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if _, listed := expected[name]; !validBlobName(name) || !listed {
+		seen, listed := present[name]
+		if !validBlobName(name) || !listed {
 			return rejection.New(rejection.ManifestCoverage, "unlisted or noncanonical blob name")
 		}
+		if seen {
+			return rejection.New(rejection.ManifestCoverage, "duplicate blob name")
+		}
 		present[name] = true
+	}
+	// Reject visible type conflicts before reading any contents. readRegular
+	// still checks each file and its identity when opening it.
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			return rejection.New(rejection.IsolationBoundaryViolation, "bundle file must be an ordinary non-symlink file")
+		}
 	}
 	out.Blobs = make(map[protocol.Digest][]byte, len(entries))
 	for _, a := range out.Manifest.Artifacts {
@@ -152,9 +177,15 @@ func (out *V02Inspection) readBlobs(root string, ledger *resourcebudget.Ledger) 
 		if pin == out.Request.Evidence {
 			cap = artifactCap
 		}
-		raw, length, err := readRegular(filepath.Join(dir, name), cap)
+		raw, length, err := reader.read(filepath.Join(dir, name), cap)
 		if err != nil {
 			if code, ok := rejection.CodeOf(err); ok && code == rejection.ResourceLimit {
+				// Present but unmeasurable Evidence has neither a measured
+				// identity nor the missing-file exception. Later blobs cannot
+				// make a companion possible.
+				if pin == out.Request.Evidence {
+					return rejection.New(rejection.LengthMismatch, "Evidence cannot be measured under its byte limit")
+				}
 				out.Findings = append(out.Findings, V02Finding{Code: rejection.LengthMismatch, Artifact: &pin})
 				continue
 			}

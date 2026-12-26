@@ -66,6 +66,7 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 		add(CheckIdentity, CheckRejected, string(finding.Code), *finding.Artifact)
 	}
 	var expected *protocol.Digest
+	sourceLimited := false
 	if slices.Contains(in.Missing, in.Request.Evidence) {
 		expected = &in.Request.Evidence
 	} else {
@@ -77,6 +78,11 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 		doc.Evidence.ContentDigest = protocol.Digest(sha256.Sum256(in.EvidenceRaw))
 		domain, parseErr := in.EvidenceIdentity()
 		if parseErr != nil {
+			// A parser limit establishes neither a document ID nor a defect
+			// that would justify a rejection with an unavailable ID.
+			if code, _ := rejection.CodeOf(parseErr); code == rejection.ResourceLimit {
+				return nil, parseErr
+			}
 			add(CheckStrictParse, CheckRejected, v02ParseCode(parseErr), in.Request.Evidence)
 		} else {
 			doc.Evidence.DomainDigest = domain
@@ -90,6 +96,8 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 				if err != nil {
 					code, _ := rejection.CodeOf(err)
 					switch code {
+					case rejection.ResourceLimit:
+						sourceLimited = true
 					case "source-binding-mismatch", rejection.ManifestCoverage:
 						add(CheckIdentity, CheckRejected, string(code), in.Request.Evidence)
 					case rejection.InvalidStateSupport:
@@ -128,10 +136,10 @@ func InvokeV02(root string, pins bundle.V02Pins, boundary IdentityBoundary, runt
 			}
 		}
 	}
-	if err := ledger.Activate(); err != nil {
-		if doc.Evidence.DomainAvailable || expected != nil {
-			add(CheckStateSupport, CheckIncomplete, "source-unavailable")
-		}
+	if err := ledger.Activate(); err != nil || sourceLimited {
+		// A measured, malformed document already carries a rejection. Keep
+		// independent resource exhaustion visible even without a domain ID.
+		add(CheckStateSupport, CheckIncomplete, "source-unavailable")
 	}
 	present := make(map[CheckKind]bool)
 	for _, check := range doc.Checks {
