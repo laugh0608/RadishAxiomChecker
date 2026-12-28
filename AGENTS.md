@@ -13,6 +13,7 @@
 | 任务 | 优先读取 |
 | --- | --- |
 | 当前能力、顺位、停止线与待复核问题 | [docs/status/current.md](docs/status/current.md) |
+| 总体规划、专题归属与调用路径 | [开发计划](docs/development-plan.md)、[专题地图](docs/topics.md)、[架构说明与图](docs/architecture/overview.md) |
 | 分支、PR、CI、Ruleset 与外部操作停止线 | [docs/repository-governance.md](docs/repository-governance.md) |
 | 文档编写标准、元数据与 A/B/C 同步 | [docs/STANDARDS.md](docs/STANDARDS.md) |
 | 闭合源码输入清单与摘要重放 | [docs/checker-source-v0.1.md](docs/checker-source-v0.1.md) |

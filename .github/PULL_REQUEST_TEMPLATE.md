@@ -23,16 +23,12 @@
 
 ## 验证记录
 
-只记录实际运行过的命令及结果：
+对照 CONTRIBUTING.md 的本地验证步骤，列出实际运行的命令、工具链、候选范围及结果。未执行的检查写入下方未验证项。
 
-```text
-./scripts/check-repo.sh
-GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off go test -count=1 ./...
-GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off go vet ./...
-./scripts/check-source-identity.sh
-./scripts/check-module-closure.sh
-test -z "$(gofmt -l .)"
-```
+- 候选来源与清单变化（含文档和脚本）
+- 仓库、资产、体量与提交范围
+- 测试、静态检查、格式、源码身份与模块闭包
+- 涉及架构或能力时，注明专题、状态与架构图同步范围
 
 ## 检查清单
 

@@ -19,6 +19,27 @@ fi
 
 cd "$repository_root"
 
+# Original slices and the early planning record predate the metadata rules.
+legacy_docs='docs/axiom-evidence-conclusion-v0.1.md
+docs/axiom-evidence-concrete-inputs-v0.1.md
+docs/axiom-evidence-concrete-outputs-v0.1.md
+docs/axiom-evidence-counterexample-targets-v0.1.md
+docs/axiom-evidence-counterexample-worlds-v0.1.md
+docs/axiom-evidence-obligation-completeness-v0.1.md
+docs/axiom-evidence-proof-support-v0.1.md
+docs/axiom-evidence-state-support-v0.1.md
+docs/axiom-evidence-structure-v0.1.md
+docs/axiom-ir-structure-v0.1.md
+docs/canonical-companion-v0.1.md
+docs/checker-artifact-build-v0.1.md
+docs/checker-cli-v0.1.md
+docs/checker-payload-distribution-v0.1.md
+docs/checker-payload-retention-v0.1.md
+docs/checker-source-v0.1.md
+docs/independent-result-aggregation-v0.1.md
+docs/invocation-resource-budget-v0.1.md
+docs/status/2026-11-01-planning-alignment.md'
+
 required_files='AGENTS.md
 CLAUDE.md
 CONTRIBUTING.md
@@ -35,9 +56,17 @@ go.mod
 cmd/radishaxiom-checker-distribution-accept/main.go
 cmd/radishaxiom-checker-payload-archive/main.go
 cmd/radishaxiom-checker-payload-distribution/main.go
+docs/README.md
 docs/STANDARDS.md
-docs/checker-payload-distribution-v0.1.md
-docs/checker-payload-retention-v0.1.md
+docs/architecture/architecture-map.html
+docs/architecture/overview.md
+docs/architecture/v0.1-notes.md
+docs/checker-exchange-v0.2-review.md
+docs/development-plan.md
+docs/exchange/real-evidence-handoff.md
+docs/status/README.md
+docs/status/current.md
+docs/topics.md
 docs/repository-governance.md
 internal/distributionaccept/accept.go
 internal/distributionaccept/accept_test.go
@@ -45,13 +74,16 @@ internal/payloadarchive/archive.go
 internal/payloadarchive/archive_test.go
 internal/payloaddistribution/distribution.go
 internal/payloaddistribution/distribution_test.go
+scripts/doccheck/navigation_test.go
+scripts/doccheck/topics_test.go
+scripts/doccheck/architecture_test.go
 scripts/check-module-closure.sh
 scripts/check-repo.sh
 scripts/check-source-identity.sh
 scripts/update-source-identity.sh
 source-identity/checker-source-v0.1.jcs'
 
-printf '%s\n' "$required_files" | while IFS= read -r path; do
+printf '%s\n' "$required_files" "$legacy_docs" | while IFS= read -r path; do
   if [ ! -f "$path" ]; then
     echo "required repository file is missing: $path" >&2
     exit 1
@@ -72,8 +104,8 @@ git diff --cached --check
 
 text_files=$(
   {
-    git ls-files '*.go' '*.md' '*.mod' '*.sh' '*.yaml' '*.yml' '.editorconfig' '.gitattributes' '.gitignore'
-    git ls-files --others --exclude-standard -- '*.go' '*.md' '*.mod' '*.sh' '*.yaml' '*.yml' '.editorconfig' '.gitattributes' '.gitignore'
+    git -c core.quotePath=false ls-files '*.go' '*.md' '*.html' '*.mod' '*.sh' '*.yaml' '*.yml' '.editorconfig' '.gitattributes' '.gitignore'
+    git -c core.quotePath=false ls-files --others --exclude-standard -- '*.go' '*.md' '*.html' '*.mod' '*.sh' '*.yaml' '*.yml' '.editorconfig' '.gitattributes' '.gitignore'
   } | LC_ALL=C sort -u
 )
 printf '%s\n' "$text_files" | while IFS= read -r path; do
@@ -113,7 +145,16 @@ printf '%s\n' "$text_files" | while IFS= read -r path; do
   [ -f "$path" ] || continue
   first_line=
   IFS= read -r first_line < "$path" || true
-  [ "$first_line" = "---" ] || continue
+  if [ "$first_line" != "---" ]; then
+    case "$path" in
+      */README.md|*/AGENTS.md|*/CLAUDE.md|*/CHANGELOG.md|*/SKILL.md) continue ;;
+    esac
+    if printf '%s\n' "$legacy_docs" | grep -Fxq "$path"; then
+      continue
+    fi
+    echo "frontmatter is required in $path" >&2
+    exit 1
+  fi
 
   awk '
     function trim(s) {
@@ -132,44 +173,28 @@ printf '%s\n' "$text_files" | while IFS= read -r path; do
       }
       return s
     }
-    NR == 1 {
-      if ($0 != "---") {
-        not_fm = 1
-      }
-      next
-    }
-    not_fm || closed {
-      next
-    }
-    $0 == "---" {
-      closed = 1
-      next
-    }
+    NR == 1 || closed { next }
+    $0 == "---" { closed = 1; next }
+    /^[ \t]*($|#)/ { next }
     {
-      if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#/ || $0 ~ /^[ \t]/) {
-        next
-      }
       colon = index($0, ":")
-      if (colon == 0) {
-        next
-      }
-      key = trim(substr($0, 1, colon - 1))
-      if (key == "") {
+      key = colon ? trim(substr($0, 1, colon - 1)) : ""
+      if (colon == 0 || key !~ /^(maintenance|status|statusNote|authority)$/ || key in fields) {
+        printf "invalid or duplicate frontmatter key in %s:%d\n", FILENAME, NR
+        err = 1
         next
       }
       fields[key] = unquote(substr($0, colon + 1))
     }
     END {
-      if (not_fm || !closed) {
-        exit 0
+      if (!closed) {
+        printf "unclosed frontmatter in %s\n", FILENAME
+        exit 1
       }
-      err = 0
-      if ("maintenance" in fields) {
-        m = fields["maintenance"]
-        if (m != "frozen" && m != "living" && m != "normative") {
-          printf "invalid frontmatter maintenance in %s: %s\n", FILENAME, m
-          err = 1
-        }
+      m = fields["maintenance"]
+      if (m != "frozen" && m != "living" && m != "normative") {
+        printf "missing or invalid frontmatter maintenance in %s: %s\n", FILENAME, m
+        err = 1
       }
       has_status = ("status" in fields)
       if (has_status) {

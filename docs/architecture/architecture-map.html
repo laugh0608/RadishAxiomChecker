@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>独立检查器 · 架构与验收路径</title>
+<style>
+:root{--ink:#142d37;--muted:#506571;--border:#cedbdc;--green:#096757;--orange:#90480c;--blue:#2657a1}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:var(--ink);background:#f4f7f6;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+a{color:var(--green);text-underline-offset:4px}
+a:hover{text-decoration-thickness:2px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #5288cd;outline-offset:3px}
+header{background:#102e38;color:#eefaff}
+.wrap{width:min(1240px,93%);margin:auto}
+nav,.tools,.brand,.filters,.controls,.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+nav,.tools,.top{justify-content:space-between}
+nav{padding:21px 0 15px;border-bottom:1px solid #ffffff30}
+.brand{font:650 15px ui-monospace,monospace;letter-spacing:.4px;gap:10px}
+nav a{color:#d9efec;font-size:14px;text-decoration:none}
+nav a:hover{text-decoration:underline}
+.top{padding:24px 0 29px;gap:18px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(25px,3vw,36px);letter-spacing:.02em;line-height:1.3}
+.top p{color:#bad6dc;margin-top:7px;font-size:14px}
+.focus{background:#193f48;border:1px solid #527882;border-radius:9px;color:white;padding:11px 18px;display:flex;align-items:center;gap:14px}
+.focus b{color:#ffd493;font-size:13px}
+.focus:hover{border-color:#ffd493}
+.tools{padding:21px 0 17px}
+.filters{gap:4px;padding:4px;border-radius:9px;background:#e3ebea}
+.filters button{border:0;border-radius:6px;background:none;font-size:14px;padding:6px 16px}
+.filters button[aria-pressed=true]{background:white;color:#085d50;box-shadow:0 1px 4px #1c343721;font-weight:650}
+.controls{font-size:13px;color:var(--muted)}
+input{background:#fff;border:1px solid #c3d0d2;border-radius:7px;padding:8px 12px;min-width:255px}
+main{padding-bottom:32px}
+#map{display:grid;gap:12px}
+.lane{display:grid;grid-template-columns:158px 1fr;gap:15px;align-items:center;padding:17px 20px;background:#fff;border:1px solid var(--border);border-radius:12px;--accent:#395563;--paper:#f0f5f6;--edge:#c9d8dc}
+.lane[data-kind=legacy]{--accent:var(--blue);--paper:#eff5ff;--edge:#c1d5ee}
+.lane[data-kind=candidate]{--accent:var(--green);--paper:#eaf7f3;--edge:#abd9ca}
+.lane[data-kind=boundary]{--accent:var(--orange);--paper:#fff6e9;--edge:#ebd4ac}
+.lane[data-kind=delivery]{--accent:#624b8f;--paper:#f5f2fc;--edge:#d3c9e7}
+.number{font:600 12px ui-monospace,monospace;letter-spacing:1px;color:var(--accent)}
+h2{font-size:18px;margin:3px 0}
+small{font-size:12px;color:var(--muted);display:block;line-height:1.45}
+.nodes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.node{position:relative;border:1px solid var(--edge);border-radius:8px;background:var(--paper);text-align:left;padding:13px 12px;min-height:100px;box-shadow:0 1px 2px #22414308}
+.node:not(:last-child):after{position:absolute;content:"→";left:calc(100% + 1px);width:24px;text-align:center;top:calc(50% - 14px);font-size:18px;color:var(--accent);pointer-events:none}
+.node b{display:block;line-height:1.35;font-size:16px;margin:3px 0 6px}
+.node code{color:var(--accent);font:550 12px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}
+.lane[data-kind=boundary] .node:after{content:none}
+.node:hover,.node.hit{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.node.dim{background:#f7f9f9;border-color:#dfe7e8;color:#647780}
+.node.dim code{color:inherit}
+.bridge{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13px;padding:0 8px}
+.bridge:after{content:"";flex:1;border-bottom:1px dashed #b5c7c9}
+footer{padding:18px 0 0;font-size:13px;color:var(--muted)}
+dialog{border:1px solid var(--border);border-radius:16px;width:min(530px,92%);padding:25px;background:#fff;color:var(--ink);box-shadow:0 28px 90px #071d3145}
+dialog::backdrop{background:#061d2b80}
+.close{background:none;float:right;padding:3px 10px;font-size:14px;border:1px solid var(--border);border-radius:6px}
+dialog h2{font-size:24px;clear:both;padding-top:10px}
+dialog h3{font-size:13px;color:var(--muted);margin:20px 0 6px}
+#scope{margin-top:13px;border-left:3px solid #d5a04b;background:#fffaee;padding:9px 12px}
+#refs a{display:block;overflow-wrap:anywhere;padding:4px 0}
+#related{display:flex;flex-wrap:wrap;gap:8px}
+#related button{font-size:13px;background:#eaf3f2;border:0;border-radius:6px;padding:6px 11px;color:#075c50}
+@media(max-width:1040px){
+.lane{grid-template-columns:1fr;gap:9px;padding:15px}
+.intro{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h2{margin:0}
+}
+@media(max-width:760px){
+.nodes{grid-template-columns:1fr;gap:18px}
+.node{min-height:0;padding:10px 14px}
+.node b{display:inline-block;margin:0 0 2px}
+.node code{float:right;margin:3px 0 4px 10px}
+.node small{clear:both}
+.node:not(:last-child):after{content:"↓";left:calc(50% - 12px);top:calc(100% - 5px)}
+.filters{width:100%;display:grid;grid-template-columns:repeat(4,1fr)}
+.filters button{padding:6px 2px}
+.controls{width:100%}
+input{min-width:0;flex:1;width:140px}
+.top{padding:18px 0}
+.focus{width:100%;justify-content:space-between}
+.tools{gap:10px;padding:15px 0}
+.intro{column-gap:8px;row-gap:0}
+}
+@media print{.tools,.focus,nav .controls{display:none}.lane{break-inside:avoid}.node{min-height:0}header,.top p{background:white;color:var(--ink)}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<nav aria-label="文档">
+<div class="brand"><svg width="29" height="29" viewBox="0 0 32 32" fill="none" stroke="#8de1cb" stroke-width="2.2" aria-hidden="true">
+<path d="M16 2 29 9v14l-13 7L3 23V9Z"/><path d="m9 16 5 5 9-10" stroke-linecap="round" stroke-linejoin="round"/></svg>RadishAxiomChecker</div>
+<div class="controls"><a href="overview.md">架构说明</a><a href="../topics.md">专题地图</a><a href="../status/current.md">当前状态 ↗</a></div>
+</nav>
+<div class="top"><div><h1>独立检查器 · 架构与验收路径</h1>
+<p>按行跟随材料流向。选择节点查看职责、验收边界和源码。</p></div>
+<button class="focus" data-open="handoff"><b>● 受阻</b> AX-B01 真实交接 ↗</button></div>
+</div></header>
+<main class="wrap">
+<div class="tools">
+<div class="filters" role="group" aria-label="筛选路径">
+<button data-filter="all" aria-pressed="true">全图</button>
+<button data-filter="legacy" aria-pressed="false">v0.1</button>
+<button data-filter="candidate" aria-pressed="false">v0.2</button>
+<button data-filter="delivery" aria-pressed="false">制品交付</button>
+</div>
+<div class="controls"><input type="search" aria-label="搜索架构节点" placeholder="搜索节点、包名或验收条件"><span id="count" role="status"></span></div>
+</div>
+<div id="map"></div>
+<noscript>请查阅<a href="overview.md">两版调用路径与交付说明</a>。</noscript>
+<footer>箭头表示材料流向，跨阶段验收分别取证，两个版本独立调用。计划进度以<a href="../status/current.md#近期顺位">当前状态</a>为准。离线使用时请保留仓库相对目录。</footer>
+</main>
+<dialog aria-labelledby="title">
+<button class="close" autofocus>关闭 ×</button>
+<span class="number" id="section"></span><h2 id="title"></h2>
+<p id="detail"></p><p id="scope"></p>
+<h3>依据与复核</h3><div id="refs"></div>
+<h3>关联节点</h3><div id="related"></div>
+</dialog>
+<script type="application/json" id="map-data">
+[
+{"kind":"entry","name":"调用与身份","note":"共享入口","nodes":[
+{"id":"caller","name":"包外身份","tag":"caller","hint":"版本、请求与原件","detail":"主仓生产材料。调用方固定版本、Checker 身份及只读目录，候选交换还要在包外固定请求、契约和适用的批次。","scope":"主仓工作树和网络地址不能充当运行时回退来源。","refs":{"契约与锁定语料":"../exchange/source-and-compatibility.md","协议回归":"../../internal/protocol/protocol_test.go"}},
+{"id":"cli","name":"命令分流","tag":"checkercli","hint":"绝对路径 · 空 stdin","detail":"check 与 check-v0.2 使用显式参数分流。读取包之前绑定链接时注入的 source 和版本，核对实际工具链并计算可执行文件摘要。","scope":"进程退出 0 仅表示完整输出，仍须读取结果。","refs":{"运行身份":"../../internal/checkercli/identity.go","入口分流":"../../internal/checkercli/run.go","正式 CLI":"../checker-cli-v0.1.md","候选 CLI":"../checker-exchange-v0.2-review.md"}},
+{"id":"envelope","name":"请求与清单","tag":"protocol","hint":"严格字节 · 版本化解析","detail":"strictjson 校验规范 JSON 字节。protocol 独立解析请求、限额、策略与清单。","scope":"相同名称不能代替原始摘要与文档身份。","refs":{"严格解析":"../../internal/strictjson/parser.go","请求":"../../internal/protocol/request.go","清单":"../../internal/protocol/manifest.go"}},
+{"id":"bundle","name":"只读制品","tag":"bundle","hint":"路径、长度、摘要、缺件","detail":"核对制品目录及内容寻址的原件。按调用版本分开处理来源、预算和失败边界。","scope":"存在文件只能说明材料在场。业务断言仍需独立复核。","refs":{"v0.1 闭包":"../../internal/bundle/verify.go","v0.2 读取":"../../internal/bundle/v02.go"},"related":["ir","source"]}]},
+{"kind":"legacy","name":"v0.1 · 受限","note":"check · 锁定四题","bridge":"由只读制品分流，按指定版本进入其中一条路径","nodes":[
+{"id":"ir","name":"文档绑定","tag":"axiomir","hint":"IR · Evidence · subject","detail":"由可读 Evidence 建立身份，核对结构、IR 及 subject，保留静态义务与具体接口。","scope":"受限 profile 对 group 分列行覆盖和守恒，不能据此推断通用兼容性。","refs":{"解析与调度":"v0.1-notes.md#parser","完整调用":"../../internal/checkresult/invocation.go","版本边界":"../exchange/source-and-compatibility.md#migration"},"related":["bundle"]},
+{"id":"facts","name":"义务与五态","tag":"axiomevidence","hint":"定义、ID、状态与支持","detail":"从 IR 和显式边界重建义务集合，逐一核对 expectation、execution、tool 和 trust。","scope":"producer 的 proved 声明仍需审查支持材料。","refs":{"义务完整性":"../axiom-evidence-obligation-completeness-v0.1.md","状态与支持":"../axiom-evidence-state-support-v0.1.md"}},
+{"id":"replay","name":"有限重放","tag":"axiomir","hint":"反例、具体输入与输出","detail":"解释有限 world，检查 WF 和 Pre，逐目标重放并独立比较输出。","scope":"行覆盖、字段来源和分组守恒的旧版归因仍待区分测试。","refs":{"待复核问题":"../status/current.md#待复核反例目标归因","目标判断":"../../internal/axiomir/target_replay.go","支持材料":"../axiom-evidence-proof-support-v0.1.md"}},
+{"id":"result","name":"结果聚合","tag":"checkresult","hint":"程序结论与独立四态","detail":"核对结论和证明支撑后聚合十类检查，编码和复读 companion。按策略保留信任与材料缺口。","scope":"可接受忠实报告 violated 的 Evidence。程序正确性须另行判断。","refs":{"计数口径":"v0.1-notes.md#counts","结果聚合":"../independent-result-aggregation-v0.1.md","结果层测试":"../../internal/checkresult/evaluate_test.go"},"related":["host"]}]},
+{"kind":"candidate","name":"v0.2 · 合成","note":"check-v0.2 · AX-B01","nodes":[
+{"id":"source","name":"来源绑定","tag":"bundle","hint":"批次、启动、三流、重试","detail":"先核对信任策略，再按 execution、invocation、capture 与 observation 核对后端来源和原件。缺件时仍保留可判定的矛盾。","scope":"候选来源仅限 simulation，不能为真实工具授予资格。","refs":{"启动材料":"../checker-exchange-v0.2-review.md#launch","来源核对":"../../internal/bundle/v02_source.go"},"related":["bundle","handoff"]},
+{"id":"core","name":"义务重建","tag":"P1 / P2","hint":"标量 IR · S1–S3","detail":"后端来源通过、原件齐全无诊断且预算激活后，按受限 IR 重建核心义务，复核结构、空效果及两字段来源。","scope":"仅覆盖公开标量子集，结构支持不能替代九项后端结果。","refs":{"语义专题":"../evidence/semantic-review-v0.2.md#p1-p2","语义调度":"../../internal/bundle/v02_semantics.go"}},
+{"id":"model","name":"目标与模型","tag":"P4-B / A","hint":"目标重放与模型对照","detail":"核对尝试历史时用绑定 world 重放指定目标。核对结论和结构化中止后，另从 SAT 模型还原 world 与 Text 类。目标重放通过时模型对照仍可能不足。","scope":"有限反例重放不能确认完整 SMT 编码等价或普遍证明。","refs":{"模型对照":"../evidence/semantic-review-v0.2.md#p4-a","精确重放":"../evidence/semantic-review-v0.2.md#p4-b","重放实现":"../../internal/bundle/v02_replay.go"}},
+{"id":"receipt","name":"策略与回执","tag":"InvokeV02","hint":"历史、中止、信任与缺口","detail":"汇总策略、历史、重放与结论等检查，保留剩余信任。可见的确定拒绝优先，复核不足或调用无结果分别报告。","scope":"无后端接受路径尚未开放。历史十包数据只适用于对应合成批次。","refs":{"历史与策略":"../evidence/support-review-v0.2.md#policy","候选调用":"../../internal/checkresult/v02.go","十包记录":"../status/2026-11-22-exchange.md#results"},"related":["host","handoff"]}]},
+{"kind":"boundary","name":"跨阶段验收","note":"内外分层 · 真实交接待审","bridge":"内部计量与外层观测分开核对，真实交接另审","nodes":[
+{"id":"budget","name":"内部计量","tag":"resourcebudget","hint":"步数、逻辑内存与时间","detail":"每次调用的账本累计已接入的工作。候选交换单件 1 MiB、整批 8 MiB，请求可更严。","scope":"声明总量不约束全部实际 I/O。4 MiB stdout 前缀尚不可整件交换。","refs":{"计量与回执":"../exchange/resource-boundaries.md","账本":"../../internal/resourcebudget/ledger.go"},"related":["bundle"]},
+{"id":"host","name":"外层观察","tag":"launcher","hint":"输出、隔离与进程失败","detail":"主仓负责实施与观测外层限制、捕获输出并确认进程回收。调用方区分完整结果和未产出。","scope":"内部 isolation-report 不能证明 OS 硬隔离。","refs":{"外层保证":"../development-plan.md#四结果解释与外层保证","旧版失败记录":"../../internal/checkresult/invocation_failure.go"},"related":["result","receipt"]},
+{"id":"handoff","name":"真实交接","tag":"AX-B01","hint":"受阻 · 来源与预算待审","detail":"先审真实来源版本、制品和宿主资格、交付预算及入口兼容性，再对同一份 Evidence 独立重建 13 项核心义务，核对 9 项实际后端结果和 4 项结构支持。","scope":"等待合格原件及接收条件。不能把真实材料改标为模拟输入。","refs":{"交接条件":"../exchange/real-evidence-handoff.md","当前阻塞":"../status/current.md#近期顺位"},"related":["source","receipt"]},
+{"id":"coverage","name":"能力声明","tag":"review","hint":"逐项覆盖与剩余信任","detail":"把程序结论、接受范围、有限重放、独立证明和未覆盖项分别报告。后续依次验收同域泛化、正向证明和结果解释。","scope":"带信任接受不增加独立证明计数。","refs":{"验收里程碑":"../development-plan.md#里程碑与完成标准","各专题归属":"../topics.md#子专题主要归属"}}]},
+{"kind":"delivery","name":"构建与分发","note":"独立于语义检查","bridge":"制品链提供运行身份，源码更新不重绑旧 binary","nodes":[
+{"id":"snapshot","name":"源码快照","tag":"sourceidentity","hint":"闭合输入 · 唯一清单","detail":"在仅含候选输入的副本重算 checker.source，包含文档、测试、脚本和实现。","scope":"Git 忽略规则不会排除本机 IDE 文件。","refs":{"源码身份":"../checker-source-v0.1.md","快照实现":"../../internal/sourceidentity/sourceidentity.go"}},
+{"id":"build","name":"受控构建","tag":"checkerbuild","hint":"双次构建 · 字节一致","detail":"固定 Go 归档和平台，在两套隔离目录构建，比较 binary 原始字节并形成 provenance。","scope":"可重复构建只对具体输入、宿主与目标成立。","refs":{"构建规则":"../checker-artifact-build-v0.1.md","构建器":"../../internal/checkerbuild/build.go"}},
+{"id":"accept","name":"制品验收","tag":"checkerartifact","hint":"身份复核 · 三条调用","detail":"重新读取制品和 provenance，核对 Mach-O、Go build info 与实际输出身份。","scope":"三条调用只覆盖指定候选的 v0.1 check，不覆盖 check-v0.2。","refs":{"验收流程":"../checker-artifact-build-v0.1.md","验收实现":"../../internal/checkerartifact/accept.go"},"related":["cli"]},
+{"id":"distribution","name":"归档与分发","tag":"USTAR","hint":"双层封装 · 独立复验","detail":"payloadarchive 封装内层候选。distributionaccept 核对来源与法律材料，payloaddistribution 封装并复核外层分发包。","scope":"持久发布、主仓登记、安装与激活分别验收。","refs":{"归档":"../checker-payload-retention-v0.1.md","分发包":"../checker-payload-distribution-v0.1.md","历史登记":"../status/2026-08-30-payload.md","制品与运行":"overview.md#delivery"},"related":["host"]}]}
+]
+</script>
+<script>
+const el = id => document.getElementById(id);
+const lanes = JSON.parse(el('map-data').textContent);
+const dialog = document.querySelector('dialog');
+const search = document.querySelector('input');
+const all = new Map();
+const tracks = [];
+const buttons = [...document.querySelectorAll('[data-filter]')];
+const add = (parent, type, text, cls) => {
+  const element = document.createElement(type);
+  element.textContent = text;
+  if (cls) element.className = cls;
+  parent.append(element);
+  return element;
+};
+function inspect(id) {
+  const {node, lane, index} = all.get(id);
+  el('section').textContent = lane.name + '  /  ' + node.tag;
+  for (const key of ['title','detail','scope']) el(key).textContent = key==='title' ? node.name : node[key];
+  el('refs').replaceChildren();
+  for (const [title, href] of Object.entries(node.refs)) add(el('refs'),'a',title + ' ↗').href = href;
+  el('related').replaceChildren();
+  const related = [lane.nodes[index-1]?.id, lane.nodes[index+1]?.id, ...(node.related || [])];
+  for (const key of related.filter(Boolean)) add(el('related'),'button',all.get(key).node.name).dataset.open = key;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  dialog.querySelector('.close').focus();
+}
+for (const [i,lane] of lanes.entries()) {
+  const bridge = lane.bridge && add(el('map'),'div',lane.bridge,'bridge');
+  const section = add(el('map'),'section','','lane');
+  section.dataset.kind = lane.kind;
+  const intro = add(section,'div','','intro');
+  add(intro,'span',String(i+1).padStart(2,'0'),'number');
+  add(intro,'h2',lane.name);
+  add(intro,'small',lane.note);
+  const row = add(section,'div','','nodes');
+  const cards = [];
+  tracks.push({bridge,section,kind:lane.kind,cards});
+  for (const [index,node] of lane.nodes.entries()) {
+    const button = add(row,'button','','node');
+    button.dataset.open = node.id;
+    button.setAttribute('aria-haspopup','dialog');
+    add(button,'code',node.tag);
+    add(button,'b',node.name);
+    add(button,'small',node.hint);
+    all.set(node.id,{node,lane,index});
+    cards.push({button,terms:[lane.name,lane.note,...Object.values(node.refs),node.name,node.hint,node.tag,node.detail,node.scope].join(' ').toLowerCase()});
+  }
+}
+let filter = 'all';
+function show() {
+  const term = search.value.trim().toLowerCase();
+  let hits=0, total=0;
+  for (const {bridge,section,kind,cards} of tracks) {
+    const visible = filter==='all' || kind===filter || (filter!=='delivery' && ['entry','boundary'].includes(kind));
+    section.hidden = !visible;
+    if (bridge) bridge.hidden = kind==='legacy' ? filter==='delivery' : !visible;
+    if (!visible) continue;
+    for (const {button,terms} of cards) {
+      const match = terms.includes(term);
+      button.classList.toggle('dim',!match);
+      button.classList.toggle('hit',Boolean(term) && match);
+      total++;
+      if (match) hits++;
+    }
+  }
+  el('count').textContent = term ? '匹配 ' + hits + ' / ' + total : total + ' 个节点';
+  for (const btn of buttons) btn.setAttribute('aria-pressed',String(filter===btn.dataset.filter));
+}
+document.addEventListener('click', e => {
+  const button=e.target.closest('button');
+  if (button?.dataset.open) inspect(button.dataset.open);
+  if (button?.dataset.filter) { filter=button.dataset.filter;show(); }
+  if (button?.classList.contains('close')) dialog.close();
+  if (e.target===dialog) {
+    const box=dialog.getBoundingClientRect();
+    if (e.clientX<box.left || e.clientX>box.right || e.clientY<box.top || e.clientY>box.bottom) dialog.close();
+  }
+});
+search.addEventListener('input',show);
+show();
+</script>
+</body>
+</html>
