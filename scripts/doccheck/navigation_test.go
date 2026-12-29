@@ -119,7 +119,7 @@ func resolve(root fs.FS, pages map[string]page, from, href string) (string, erro
 
 func documents(t *testing.T) map[string]page {
 	t.Helper()
-	names := []string{"README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", ".github/PULL_REQUEST_TEMPLATE.md"}
+	names := []string{"README.md", "AGENTS.md", "CLAUDE.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md", ".github/PULL_REQUEST_TEMPLATE.md"}
 	err := fs.WalkDir(repo, "docs", func(name string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && path.Ext(name) == ".md" {
 			names = append(names, name)

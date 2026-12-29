@@ -4,7 +4,7 @@
 
 - [当前状态、近期顺位与历史记录](status/README.md)
 - [开发计划与验收标准](development-plan.md) · [能力专题地图](topics.md)
-- [仓库治理](repository-governance.md) · [文档标准](STANDARDS.md) · [贡献指南](../CONTRIBUTING.md) · [安全报告](../SECURITY.md)
+- [仓库治理](repository-governance.md) · [文档标准](STANDARDS.md) · [贡献指南](../CONTRIBUTING.md) · [行为准则](../CODE_OF_CONDUCT.md) · [安全报告](../SECURITY.md)
 
 ## 代码职责
 
@@ -21,6 +21,6 @@
 - [锁定输入与主仓差异](exchange/source-and-compatibility.md#delta) · [版本变更准入](exchange/source-and-compatibility.md#migration) · [真实 Evidence 交接](exchange/real-evidence-handoff.md)
 - [payload 登记与激活边界](status/2026-08-30-payload.md) · [上游 RadishAxiom](https://github.com/laugh0608/RadishAxiom)
 
-## 二进制资产门禁
+## 仓库共享门禁
 
-- [资产与体量](repository-governance.md#资产与体量) · [本地验证与源码清单](../CONTRIBUTING.md#本地验证)
+- [资产、体量与目录](repository-governance.md#资产体量与目录) · [本地验证与源码清单](../CONTRIBUTING.md#本地验证)

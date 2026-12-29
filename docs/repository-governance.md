@@ -26,7 +26,7 @@ Ruleset 的设计保护范围限于 `master`。配置前须核实远程 CI 已�
 
 `.github/workflows/pr-check.yml` 在面向 `master` / `dev` 的 PR 和手工触发时运行，普通分支 push（包括直接进入 `dev`）不自动触发，只授予 `contents: read`。两个组件 job 为：
 
-1. [Repository Governance](../.github/workflows/pr-check.yml) 核对必需文件、Agent 入口指针、文档元数据、文本与差异、action 精确固定和稳定聚合名。PR 先按 base 与 head 运行[二进制资产](../.radish-assets/check.sh)和[文件体量](../.radish-size/check.sh)两项 `--range` 检查，再执行 `./scripts/check-repo.sh --base-ref` 核对提交标题等。手工触发时只执行无基线的仓库检查。
+1. [Repository Governance](../.github/workflows/pr-check.yml) 核对必需文件、Agent 入口指针、文档元数据、文本与差异、action 精确固定和稳定聚合名。PR 先按 base 与 head 运行[二进制资产](../.radish-assets/check.sh)和[文件体量](../.radish-size/check.sh)两项 `--range` 检查，并在 PR 与手工触发时均运行[目录结构](../.radish-layout/check.sh) `--audit` 检查，再执行 `./scripts/check-repo.sh --base-ref`（手工触发无基线）。
 2. `Checker Go Quality`：精确 `go1.26.7`、`go test`（含[文档导航、专题与架构图检查](STANDARDS.md#5-规划历史与可检查的导航)）、`go vet`、`gofmt`、`checker.source` 和零第三方 module 闭包。
 
 `.github/workflows/checker-payload-candidate.yml` 是隔离的手工候选流程，不进入常规 push / PR CI。它只接受显式 source、version 与上传确认，在 `macos-15` arm64 runner 上复跑门禁并走受控 build → payload acceptance → inner pack → distribution acceptance → outer pack，然后以 direct-file Actions artifact 保留唯一 distribution candidate 最多 90 天；独立 read-back job 只按 artifact ID 下载、运行严格 distribution verifier 并复核 provider API 元数据。该文件进入默认分支、触发 workflow、下载 Go archive、构建与上传都不是仓库内配置自行获得的授权，详见 [payload 候选归档与留存边界 v0.1](checker-payload-retention-v0.1.md)和 [runtime distribution package v0.1](checker-payload-distribution-v0.1.md)。
@@ -46,11 +46,13 @@ CI 使用以下精确固定的官方 GitHub Actions：
 
 [本地 commit-msg](../.githooks/commit-msg)同时检查标题和消息中的 AI 署名。它允许 `style`、含大写的 scope 和更宽的首字符。[PR 检查](../scripts/check-repo.sh)在 `--base-ref` 到 HEAD 的提交范围内只检查标题，常规类型不含 `style`，scope 须以小写字母或数字起始且不含大写。`Merge` 和 `Revert` 标题也有独立匹配规则。请按[贡献指南](../CONTRIBUTING.md#提交信息)使用两边共通的格式并遵守署名要求。
 
-## 资产与体量
+<a id="资产与体量"></a>
 
-本仓采用 [Radish 系列资产规则 v1](https://github.com/RadishIntelligence/.github/tree/main/asset-policy/v1)。单个二进制超过 5 MiB 时须登记例外，新增二进制合计超过 10 MiB 时提示复核。输出路径与例外见[仓内策略](../.radish-assets/policy.tsv)。新克隆可用 `git config --local core.hooksPath .githooks` 启用本地钩子。直接进入 `dev` 的普通 push 不触发 CI，须自行执行本地门禁。
+## 资产、体量与目录
 
-本地启用仓内钩子后，[pre-commit](../.githooks/pre-commit) 按暂存区检查资产与体量，[pre-push](../.githooks/pre-push) 按拟推送引用检查两者。体量检查依据[采用基线](../.radish-size/policy.tsv)和文件类别，逐项限制行数、总字节数、最长行与非空行平均字节数。已有超限维度不得增长。更新治理文件也会改变源码摘要，按[本地验证](../CONTRIBUTING.md#本地验证)核对清单和完整门禁。
+本仓采用 [Radish 系列资产规则 v1](https://github.com/RadishIntelligence/.github/tree/main/asset-policy/v1)、[单文件体量规则 v1](https://github.com/RadishIntelligence/.github/tree/main/size-policy/v1) 与 [目录结构约定 v1](https://github.com/RadishIntelligence/.github/tree/main/layout-policy/v1)。单个二进制超过 5 MiB 时须登记例外，新增二进制合计超过 10 MiB 时提示复核。输出路径与例外见[资产策略](../.radish-assets/policy.tsv)，目录结构策略与基线见[目录策略](../.radish-layout/policy.tsv)（当前 0 例外）。新克隆可用 `git config --local core.hooksPath .githooks` 启用本地钩子。直接进入 `dev` 的普通 push 不触发 CI，须自行执行本地门禁。
+
+本地启用仓内钩子后，[pre-commit](../.githooks/pre-commit) 按暂存区检查资产、体量与目录，[pre-push](../.githooks/pre-push) 按拟推送引用检查三者。体量检查依据[采用基线](../.radish-size/policy.tsv)和文件类别，逐项限制行数、总字节数、最长行与非空行平均字节数。已有超限维度不得增长。更新治理文件（含 [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) 与 `.radish-layout/`）也会改变源码摘要，按[本地验证](../CONTRIBUTING.md#本地验证)核对清单和完整门禁。
 
 ## 远程建仓决策单
 

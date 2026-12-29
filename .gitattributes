@@ -13,5 +13,7 @@ internal/bundle/testdata/**/blobs/sha256/* binary
 # Repository asset checks
 /.radish-assets/* text eol=lf
 /.radish-size/* text eol=lf
+/.radish-layout/check.sh text eol=lf
+/.radish-layout/policy.tsv text eol=lf
 /.githooks/pre-commit text eol=lf
 /.githooks/pre-push text eol=lf

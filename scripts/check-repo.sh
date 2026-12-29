@@ -42,6 +42,7 @@ docs/status/2026-11-01-planning-alignment.md'
 
 required_files='AGENTS.md
 CLAUDE.md
+CODE_OF_CONDUCT.md
 CONTRIBUTING.md
 LICENSE
 README.md
@@ -50,6 +51,8 @@ go.mod
 .editorconfig
 .gitattributes
 .gitignore
+.radish-layout/check.sh
+.radish-layout/policy.tsv
 .github/PULL_REQUEST_TEMPLATE.md
 .github/workflows/checker-payload-candidate.yml
 .github/workflows/pr-check.yml
@@ -242,6 +245,7 @@ download_artifact_pin='actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b
 grep -F "$checkout_pin" "$workflow" >/dev/null
 grep -F "$setup_go_pin" "$workflow" >/dev/null
 grep -F 'name: Candidate Quality' "$workflow" >/dev/null
+grep -F 'bash .radish-layout/check.sh --audit' "$workflow" >/dev/null
 grep -F 'contents: read' "$workflow" >/dev/null
 grep -F '  pull_request:' "$workflow" >/dev/null
 

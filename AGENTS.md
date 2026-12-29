@@ -63,6 +63,7 @@
 - 常态串行任务直接在 `dev` 推进（普通 push 不触发 CI，不自动建临时分支或 worktree），隔离或并行写入使用 `agent/<topic>`；`master` 只通过阶段 PR 合并（禁 squash），合并后须立即将 `master` 回流至 `dev`。
 - 提交卫生（Conventional Commits）与 AI 署名由 `.githooks/commit-msg` 强制拦截；编码格式、模块闭包与源码身份由下方检查脚本兜底；默认不将 push、PR 或部署作为下一步建议或反复追问。
 - 单文件源码与文档体量由共享门禁 `.radish-size/check.sh`（`.radish-size/policy.tsv`）在 Git 钩子与 CI 强制约束（行数、UTF-8 字节数、最长单行与非空行平均字节数四维硬上限；存量超标文件只许缩小或持平，禁止压成长行规避）。
+- 仓库目录结构由共享门禁 `.radish-layout/check.sh`（`.radish-layout/policy.tsv`）在 Git 钩子与 CI 强制检查。
 
 ```sh
 ./scripts/check-repo.sh

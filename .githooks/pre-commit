@@ -2,3 +2,4 @@
 set -eu
 bash .radish-assets/check.sh --staged
 bash .radish-size/check.sh --staged
+bash .radish-layout/check.sh --staged

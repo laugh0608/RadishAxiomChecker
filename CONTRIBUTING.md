@@ -2,7 +2,7 @@
 
 本仓库只实现与生产 `raxc` 分离的独立 checker。贡献必须保留仓库、依赖图、发布流水线和进程隔离，不得为了复用方便引入生产 parser、normalizer、义务生成器、解释器、Evidence 聚合器或测试 helper。
 
-开始前请阅读 [README](README.md)、[协作约定](AGENTS.md)和[仓库治理](docs/repository-governance.md)。安全问题不要创建公开 Issue，请遵循 [SECURITY.md](SECURITY.md)。
+开始前请阅读 [README](README.md)、[协作约定](AGENTS.md)、[仓库治理](docs/repository-governance.md)和[行为准则](CODE_OF_CONDUCT.md)。安全问题不要创建公开 Issue，请遵循 [SECURITY.md](SECURITY.md)。
 
 ## 分支与 PR
 
@@ -71,6 +71,8 @@ git diff --exit-code
 git diff --cached --check
 bash .radish-assets/check.sh --staged
 bash .radish-size/check.sh --staged
+bash .radish-layout/check.sh --staged
+bash .radish-layout/check.sh --audit
 ./scripts/check-repo.sh
 go test -count=1 ./...
 go vet ./...

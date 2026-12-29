@@ -11,7 +11,7 @@
 - [离线架构图](docs/architecture/architecture-map.html)与[架构说明](docs/architecture/overview.md)并列两版调用、跨阶段验收和制品交付。
 - [能力专题地图](docs/topics.md)按五条主线定位版本化切片和验收要求。
 - [文档索引与结构导航](docs/README.md)：协议、语义检查、资源、构建与分发专题。
-- [仓库治理](docs/repository-governance.md)、[贡献指南](CONTRIBUTING.md)和[安全报告](SECURITY.md)。
+- [仓库治理](docs/repository-governance.md)、[贡献指南](CONTRIBUTING.md)、[行为准则](CODE_OF_CONDUCT.md)和[安全报告](SECURITY.md)。
 
 专题切片保存其实现范围和验收背景；跨切片进度以当前状态为入口。精确 payload 的构建、发布、登记与激活事实由仓库外 provenance / acceptance 和主仓 registry 给出，源码 HEAD 或本地测试不能替代这些身份。
 
