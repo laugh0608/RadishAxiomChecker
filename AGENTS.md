@@ -22,7 +22,7 @@
 
 ## 协作与推进规则
 
-- **开工与冻结降级**：先查 `git status` 保护脏工作区；若 `docs/status/current.md` 标注 `PAUSED` / `FROZEN` / `MAINTENANCE`，默认锁定只读。
+- **开工与生命周期口径**：先查 `git status` 保护脏工作区；项目生命周期以 `docs/status/current.md` frontmatter 的 `projectLifecycle` 为准（`active` 持续迭代、`maintenance` 观察维护且不停止迭代、`paused` 外部阻塞暂缓、`frozen` 整仓只读），**仅 `frozen` 锁定整仓只读**，且不得因发版或收口自行切换。
 - **两级方案确认**：审阅保持只读；需求明确且不触及规范、身份规则、依赖或可信基边界时直接实施，否则先独立查证再一次性集中确认。
 - **带建议提问**：遇到无法确定、需要项目所有者决策的事项时，提出问题的同时须附带推荐方案或建议及简短理由。
 - **原子工作流包**：用户可一次授权整条“精确提交 → 推 dev → PR → 合入 master → 快进回流 dev”原子流。

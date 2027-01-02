@@ -1,5 +1,6 @@
 ---
 maintenance: living
+projectLifecycle: active
 ---
 
 # Checker 当前状态与能力边界

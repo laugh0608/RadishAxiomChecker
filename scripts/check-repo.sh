@@ -182,7 +182,7 @@ printf '%s\n' "$text_files" | while IFS= read -r path; do
     {
       colon = index($0, ":")
       key = colon ? trim(substr($0, 1, colon - 1)) : ""
-      if (colon == 0 || key !~ /^(maintenance|status|statusNote|authority)$/ || key in fields) {
+      if (colon == 0 || key !~ /^(maintenance|status|statusNote|authority|projectLifecycle|lifecycleNote)$/ || key in fields) {
         printf "invalid or duplicate frontmatter key in %s:%d\n", FILENAME, NR
         err = 1
         next
@@ -227,6 +227,30 @@ printf '%s\n' "$text_files" | while IFS= read -r path; do
         a = fields["authority"]
         if (a != "reference") {
           printf "invalid frontmatter authority in %s: %s\n", FILENAME, a
+          err = 1
+        }
+      }
+      has_lc = ("projectLifecycle" in fields)
+      if (has_lc) {
+        lc = fields["projectLifecycle"]
+        if (lc != "active" && lc != "maintenance" && lc != "paused" && lc != "frozen") {
+          printf "invalid frontmatter projectLifecycle in %s: %s\n", FILENAME, lc
+          err = 1
+        }
+      }
+      has_ln = ("lifecycleNote" in fields)
+      needs_ln = (has_lc && (fields["projectLifecycle"] == "paused" || fields["projectLifecycle"] == "frozen"))
+      if (needs_ln && (!has_ln || fields["lifecycleNote"] == "")) {
+        printf "frontmatter projectLifecycle=%s in %s requires non-empty lifecycleNote\n", fields["projectLifecycle"], FILENAME
+        err = 1
+      }
+      if (has_ln) {
+        if (!has_lc) {
+          printf "frontmatter lifecycleNote in %s requires projectLifecycle\n", FILENAME
+          err = 1
+        }
+        if (fields["lifecycleNote"] == "" && !needs_ln) {
+          printf "frontmatter lifecycleNote in %s must be non-empty\n", FILENAME
           err = 1
         }
       }
